@@ -81,106 +81,91 @@ fun AnimatedToolBar(
         val clipboard = LocalClipboard.current
         val coroutineScope = rememberCoroutineScope()
         val shareLauncher = rememberShareLauncher()
-        Box {
-            IconButton(
-                onClick = { showMenu = true },
-                modifier = Modifier
-                    .size(48.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.MoreHoriz,
-                    contentDescription = "Playlist Options",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+        val canSharePlaylist = playlistDetailState.playlistId.isNotBlank() &&
+            playlistDetailState.playlistEnum !in setOf(
+                "CREATED_BY_USER",
+                "FAVORITE",
+                "MOST_PLAYED",
+                "TIME_CAPSULE",
+            )
+        val canEditOrDelete = playlistDetailState.playListCreatedBy == "ME" ||
+            playlistDetailState.playListCreatedBy == "ME (Audius)"
 
-            DropdownMenu(
-                expanded = showMenu,
-                onDismissRequest = { showMenu = false }
-            ) {
-                fun buildPlaylistShareUrl(): String {
-                    val isPublicAudiusPlaylist = playlistDetailState.playlistId.isNotBlank() &&
-                        playlistDetailState.playlistEnum !in setOf(
-                            "CREATED_BY_USER",
-                            "FAVORITE",
-                            "MOST_PLAYED",
-                            "TIME_CAPSULE",
-                        )
-                    if (isPublicAudiusPlaylist) {
-                        return com.rld.justlisten.util.publicPlaylistShareUrl(playlistDetailState.playlistId)
-                    }
-                    val imageUrl = if (playlistDetailState.playlistIcon.isNotBlank()) {
-                        playlistDetailState.playlistIcon
-                    } else {
-                        playlistDetailState.songPlaylist.firstOrNull()?.songIconList?.songImageURL480px.orEmpty()
-                    }
-                    val playlistDetail = Route.PlaylistDetail(
-                        playlistId = playlistDetailState.playlistId,
-                        playlistIcon = imageUrl,
-                        playlistTitle = playlistDetailState.playlistName,
-                        playlistCreatedBy = playlistDetailState.playListCreatedBy,
-                        playlistEnum = playlistDetailState.playlistEnum,
-                        songsList = playlistDetailState.songPlaylist.map { it.id }
+        if (canSharePlaylist || canEditOrDelete) {
+            Box {
+                IconButton(
+                    onClick = { showMenu = true },
+                    modifier = Modifier
+                        .size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreHoriz,
+                        contentDescription = "Playlist Options",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
                     )
-                    val base64Data = com.rld.justlisten.util.PlaylistShareUtils.exportPlaylist(playlistDetail)
-                    return com.rld.justlisten.util.playlistShareUrl(base64Data)
                 }
 
-                DropdownMenuItem(
-                    text = { Text("Share playlist") },
-                    onClick = {
-                        showMenu = false
-                        val url = buildPlaylistShareUrl()
-                        val title = playlistDetailState.playlistName.ifBlank { "Playlist" }
-                        shareLauncher.share(
-                            text = "Check out \"$title\" on Just Listen\n$url",
-                            title = "Share $title",
+                DropdownMenu(
+                    expanded = showMenu,
+                    onDismissRequest = { showMenu = false }
+                ) {
+                    if (canSharePlaylist) {
+                        val shareUrl = com.rld.justlisten.util.publicPlaylistShareUrl(playlistDetailState.playlistId)
+                        DropdownMenuItem(
+                            text = { Text("Share playlist") },
+                            onClick = {
+                                showMenu = false
+                                val title = playlistDetailState.playlistName.ifBlank { "Playlist" }
+                                shareLauncher.share(
+                                    text = "Check out \"$title\" on Just Listen\n$shareUrl",
+                                    title = "Share $title",
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) }
                         )
-                    },
-                    leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) }
-                )
-                DropdownMenuItem(
-                    text = { Text("Copy playlist link") },
-                    onClick = {
-                        showMenu = false
-                        val url = buildPlaylistShareUrl()
-                        coroutineScope.launch {
-                            clipboard.setClipEntry(clipEntryOf(url))
-                        }
-                        com.rld.justlisten.ui.utils.showToast("Playlist share link copied!")
-                    },
-                    leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) }
-                )
-                if (playlistDetailState.playListCreatedBy == "ME" || playlistDetailState.playListCreatedBy == "ME (Audius)") {
-                    DropdownMenuItem(
-                        text = { Text("Edit details") },
-                        onClick = {
-                            showMenu = false
-                            onEditPlaylistClicked()
-                        },
-                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) }
-                    )
+                        DropdownMenuItem(
+                            text = { Text("Copy playlist link") },
+                            onClick = {
+                                showMenu = false
+                                coroutineScope.launch {
+                                    clipboard.setClipEntry(clipEntryOf(shareUrl))
+                                }
+                                com.rld.justlisten.ui.utils.showToast("Playlist link copied!")
+                            },
+                            leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) }
+                        )
+                    }
+                    if (canEditOrDelete) {
+                        DropdownMenuItem(
+                            text = { Text("Edit details") },
+                            onClick = {
+                                showMenu = false
+                                onEditPlaylistClicked()
+                            },
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) }
+                        )
 
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = "Delete playlist",
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        onClick = {
-                            showMenu = false
-                            onDeletePlaylistClicked(playlistDetailState.playlistName)
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        }
-                    )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Delete playlist",
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            onClick = {
+                                showMenu = false
+                                onDeletePlaylistClicked(playlistDetailState.playlistName)
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }

@@ -31,14 +31,6 @@ class PlaylistShareUtilsTest {
         val decoded = assertNotNull(PlaylistShareUtils.importPlaylist(encoded))
         assertEquals(original, decoded)
 
-        // Universal link & custom scheme both parse cleanly to playlist/import
-        val universalUrl = playlistShareUrl(encoded)
-        assertTrue(universalUrl.startsWith("https://justlisten.cloud/playlist/import?data="))
-        val parsedUniversal = assertNotNull(parseJustListenDeepLink(universalUrl))
-        assertEquals("playlist/import", parsedUniversal.path)
-        assertEquals(encoded, parsedUniversal.parameters["data"])
-        assertEquals(original, PlaylistShareUtils.importPlaylist(parsedUniversal.parameters["data"]!!))
-
         val parsedScheme = assertNotNull(parseJustListenDeepLink("justlisten://playlist/import?data=$encoded"))
         assertEquals("playlist/import", parsedScheme.path)
         assertEquals(encoded, parsedScheme.parameters["data"])
