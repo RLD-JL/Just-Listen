@@ -40,6 +40,14 @@ suspend fun ApiClient.getTracks(
     }
 }
 
+suspend fun ApiClient.fetchPlaylistDetails(playlistId: String): PlayListModel? {
+    val response: PlayListResponse? = getResponse(
+        "/playlists/${playlistId.encodeURLPathPart()}",
+        allowGuestFallback = true,
+    )
+    return response?.data?.firstOrNull()
+}
+
 @Serializable
 data class PlayListResponse(
     @SerialName("data") val data: List<PlayListModel>,

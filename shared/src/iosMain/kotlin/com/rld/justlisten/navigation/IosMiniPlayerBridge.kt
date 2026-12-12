@@ -128,6 +128,30 @@ private class IosSharedTrackDeepLinkObserverController(
                         }
                     }
 
+                    "playlist/share" -> {
+                        val playlistId = deepLink.parameters["id"]?.takeIf { it.isNotBlank() }
+                            ?: return@collect
+                        val details = runCatching {
+                            playlistRepository.fetchPlaylistDetails(playlistId)
+                        }.getOrNull()
+                        val icon = details?.songImgList?.songImageURL480px.orEmpty()
+                            .ifBlank { details?.songImgList?.songImageURL150px.orEmpty() }
+                        val title = details?.playlistTitle.orEmpty()
+                            .ifBlank { details?.title.orEmpty() }
+                            .ifBlank { "Shared Playlist" }
+                        val createdBy = details?.user?.username.orEmpty()
+                            .ifBlank { "Audius" }
+                        onNavigate(
+                            Route.PlaylistDetail(
+                                playlistId = playlistId,
+                                playlistIcon = icon,
+                                playlistTitle = title,
+                                playlistCreatedBy = createdBy,
+                                playlistEnum = "CURRENT_PLAYLIST",
+                            )
+                        )
+                    }
+
                     "track/share" -> {
                         val trackId = deepLink.parameters["id"] ?: return@collect
                         val track = runCatching {

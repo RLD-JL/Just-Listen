@@ -9,6 +9,7 @@ import com.rld.justlisten.datalayer.localdb.libraryscreen.getTimeCapsuleSongs
 import com.rld.justlisten.datalayer.models.PlayListModel
 import com.rld.justlisten.datalayer.webservices.ApiClient
 import com.rld.justlisten.datalayer.webservices.apis.playlistcalls.fetchPlaylist
+import com.rld.justlisten.datalayer.webservices.apis.playlistcalls.fetchPlaylistDetails
 import com.rld.justlisten.datalayer.webservices.apis.playlistcalls.getTracks
 import com.rld.justlisten.datalayer.webservices.apis.writecalls.repostTrack
 import com.rld.justlisten.datalayer.webservices.apis.writecalls.unrepostTrack
@@ -40,6 +41,7 @@ interface PlaylistRepository {
     
     fun getSongWithId(songId: String): PlayListModel?
     suspend fun fetchTrackDetails(trackId: String): PlayListModel?
+    suspend fun fetchPlaylistDetails(playlistId: String): PlayListModel? = null
 
     fun isTrackReposted(id: String): Boolean
     fun setTrackReposted(id: String, reposted: Boolean)
@@ -258,6 +260,12 @@ class PlaylistRepositoryImpl(
     override suspend fun fetchTrackDetails(trackId: String): PlayListModel? {
         return runCatching {
             webservices.getTrackDetails(trackId)
+        }.getOrElse { if (it is CancellationException) throw it else null }
+    }
+
+    override suspend fun fetchPlaylistDetails(playlistId: String): PlayListModel? {
+        return runCatching {
+            webservices.fetchPlaylistDetails(playlistId)
         }.getOrElse { if (it is CancellationException) throw it else null }
     }
 

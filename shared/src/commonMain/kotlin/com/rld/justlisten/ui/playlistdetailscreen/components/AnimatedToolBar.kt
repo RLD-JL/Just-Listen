@@ -100,6 +100,16 @@ fun AnimatedToolBar(
                 onDismissRequest = { showMenu = false }
             ) {
                 fun buildPlaylistShareUrl(): String {
+                    val isPublicAudiusPlaylist = playlistDetailState.playlistId.isNotBlank() &&
+                        playlistDetailState.playlistEnum !in setOf(
+                            "CREATED_BY_USER",
+                            "FAVORITE",
+                            "MOST_PLAYED",
+                            "TIME_CAPSULE",
+                        )
+                    if (isPublicAudiusPlaylist) {
+                        return com.rld.justlisten.util.publicPlaylistShareUrl(playlistDetailState.playlistId)
+                    }
                     val imageUrl = if (playlistDetailState.playlistIcon.isNotBlank()) {
                         playlistDetailState.playlistIcon
                     } else {

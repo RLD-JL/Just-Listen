@@ -52,6 +52,31 @@ fun AppNavigation(
                             activeImportPlaylistState.value = imported
                         }
                     }
+                } else if (hostPath == "playlist/share") {
+                    val playlistId = params["id"]
+                    if (!playlistId.isNullOrBlank()) {
+                        launch {
+                            val details = runCatching {
+                                playlistRepository.fetchPlaylistDetails(playlistId)
+                            }.getOrNull()
+                            val icon = details?.songImgList?.songImageURL480px.orEmpty()
+                                .ifBlank { details?.songImgList?.songImageURL150px.orEmpty() }
+                            val title = details?.playlistTitle.orEmpty()
+                                .ifBlank { details?.title.orEmpty() }
+                                .ifBlank { "Shared Playlist" }
+                            val createdBy = details?.user?.username.orEmpty()
+                                .ifBlank { "Audius" }
+                            navController.navigate(
+                                Route.PlaylistDetail(
+                                    playlistId = playlistId,
+                                    playlistIcon = icon,
+                                    playlistTitle = title,
+                                    playlistCreatedBy = createdBy,
+                                    playlistEnum = "CURRENT_PLAYLIST",
+                                )
+                            )
+                        }
+                    }
                 } else if (hostPath == "track/share") {
                     val trackId = params["id"]
                     if (trackId != null) {

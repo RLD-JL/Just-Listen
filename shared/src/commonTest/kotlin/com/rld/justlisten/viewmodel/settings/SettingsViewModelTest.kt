@@ -158,7 +158,8 @@ class SettingsViewModelTest {
 
         var retries = 100
         while (!fakeSettingsRepo.getSettingsInfo().isEqEnabled && retries > 0) {
-            delay(10)
+            withContext(Dispatchers.Default) { delay(10) }
+            testDispatcher.scheduler.runCurrent()
             retries--
         }
 

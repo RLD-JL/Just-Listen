@@ -63,4 +63,18 @@ class PlaylistShareUtilsTest {
         assertTrue(encoded.length < 4096)
         assertEquals(null, PlaylistShareUtils.importPlaylist(encoded))
     }
+
+    @Test
+    fun publicPlaylistShortLinksParseCleanly() {
+        val shortUrl = publicPlaylistShareUrl("DOPRl")
+        assertEquals("https://justlisten.cloud/playlist/DOPRl", shortUrl)
+
+        val parsedHttps = assertNotNull(parseJustListenDeepLink(shortUrl))
+        assertEquals("playlist/share", parsedHttps.path)
+        assertEquals("DOPRl", parsedHttps.parameters["id"])
+
+        val parsedScheme = assertNotNull(parseJustListenDeepLink("justlisten://playlist/share?id=DOPRl"))
+        assertEquals("playlist/share", parsedScheme.path)
+        assertEquals("DOPRl", parsedScheme.parameters["id"])
+    }
 }
