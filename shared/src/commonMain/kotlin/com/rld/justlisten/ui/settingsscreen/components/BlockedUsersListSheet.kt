@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rld.justlisten.navigation.LocalNativeBottomOverlayPadding
 import com.rld.justlisten.viewmodel.screens.settings.SettingsState
 import com.rld.justlisten.viewmodel.settings.SettingsViewModel
 import org.koin.compose.koinInject
@@ -23,14 +24,15 @@ fun BlockedUsersListSheet(
     settings: SettingsState
 ) {
     val settingsViewModel: SettingsViewModel = koinInject()
+    val bottomOverlayPadding = LocalNativeBottomOverlayPadding.current
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 8.dp, bottom = 24.dp)
-            .navigationBarsPadding(),
+            .padding(top = 8.dp, bottom = 24.dp + bottomOverlayPadding)
+            .then(if (bottomOverlayPadding == 0.dp) Modifier.navigationBarsPadding() else Modifier),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {

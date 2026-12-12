@@ -193,6 +193,7 @@ private fun SongListItemContent(
             model = remember(playlistItem.songIconList.songImageURL150px, context) {
                 ImageRequest.Builder(context)
                     .data(playlistItem.songIconList.songImageURL150px)
+                    .size(165, 165)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .build()
@@ -349,7 +350,7 @@ private fun SongListItemContent(
                         text = { Text("Share Track") },
                         onClick = {
                             showShareMenu = false
-                            val url = "justlisten://track/share?id=${playlistItem.id}"
+                            val url = "https://justlisten.cloud/track/${playlistItem.id}"
                             coroutineScope.launch {
                                 clipboard.setClipEntry(clipEntryOf(url))
                             }

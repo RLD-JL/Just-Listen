@@ -24,6 +24,8 @@ struct TabContentView: View {
     let topLevelRoute: Route
     let coordinator: TabNavigationCoordinator
     let title: String
+    let onNavigateTabRoute: (Route) -> Bool
+    let onSwitchToSettingsTab: () -> Void
 
     var body: some View {
         NavigationStack(path: Binding(
@@ -32,7 +34,9 @@ struct TabContentView: View {
         )) {
             NativeNavComposeView(
                 topLevelRoute: topLevelRoute,
-                coordinator: coordinator
+                coordinator: coordinator,
+                onNavigateTabRoute: onNavigateTabRoute,
+                onSwitchToSettingsTab: onSwitchToSettingsTab
             )
             .ignoresSafeArea(.all)
             .navigationTitle(title)
@@ -41,7 +45,9 @@ struct TabContentView: View {
                 DetailComposeView(
                     routeID: wrapper.id,
                     route: wrapper.route,
-                    coordinator: coordinator
+                    coordinator: coordinator,
+                    onNavigateTabRoute: onNavigateTabRoute,
+                    onSwitchToSettingsTab: onSwitchToSettingsTab
                 )
                 .ignoresSafeArea(.all)
                 .navigationTitle(getRouteTitle(wrapper.route))
@@ -54,13 +60,69 @@ struct TabContentView: View {
 
 @available(iOS 26.1, *)
 struct NativeNavContentView: View {
+    let themeTintState: ThemeTintState
+
     @State private var appCoordinator = AppNavigationCoordinator()
     @State private var playerExpanded = false
     @State private var miniPlayerState = MiniPlayerPresentationState()
-    @State private var nativeTint = Color(red: 1.0, green: 0.596, blue: 0.663)
+    @State private var pendingImportPlaylist: Route.PlaylistDetail?
 
     var body: some View {
-        TabView(selection: Binding(
+        if !themeTintState.isSettingsLoaded {
+            Color(uiColor: .systemBackground)
+                .ignoresSafeArea(.all)
+        } else if themeTintState.isFirstLaunch {
+            OnboardingComposeView()
+                .ignoresSafeArea(.all)
+        } else {
+            mainTabView
+        }
+    }
+
+    /// Switches the native bottom TabView when navigating to a top-level tab route.
+    /// Returns `true` if handled as a tab switch, `false` if it should be pushed as a detail route.
+    private func handleTabRouteIfNeeded(_ route: Route) -> Bool {
+        if let feedRoute = route as? Route.Feed {
+            FeedFilterBus.shared.dispatch(
+                category: feedRoute.category,
+                timeRange: feedRoute.timeRange
+            )
+            appCoordinator.feedCoordinator.popToRoot()
+            appCoordinator.activateTab(for: .feed)
+            return true
+        }
+        if route is Route.Settings {
+            appCoordinator.settingsCoordinator.popToRoot()
+            appCoordinator.activateTab(for: .settings)
+            return true
+        }
+        if route is Route.Search {
+            appCoordinator.searchCoordinator.popToRoot()
+            appCoordinator.activateTab(for: .search)
+            return true
+        }
+        if route is Route.Library {
+            appCoordinator.libraryCoordinator.popToRoot()
+            appCoordinator.activateTab(for: .library)
+            return true
+        }
+        if route is Route.Playlist {
+            appCoordinator.playlistsCoordinator.popToRoot()
+            appCoordinator.activateTab(for: .playlists)
+            return true
+        }
+        return false
+    }
+
+    private var mainTabView: some View {
+        let switchToSettingsTab: () -> Void = {
+            appCoordinator.activateTab(for: .settings)
+        }
+        let handleTabRoute: (Route) -> Bool = { route in
+            handleTabRouteIfNeeded(route)
+        }
+
+        return TabView(selection: Binding(
             get: { appCoordinator.selectedTab },
             set: { appCoordinator.selectedTab = $0 }
         )) {
@@ -68,40 +130,50 @@ struct NativeNavContentView: View {
                 TabContentView(
                     topLevelRoute: Route.Playlist.shared,
                     coordinator: appCoordinator.playlistsCoordinator,
-                    title: "Playlists"
+                    title: "Playlists",
+                    onNavigateTabRoute: handleTabRoute,
+                    onSwitchToSettingsTab: switchToSettingsTab
                 )
             }
             Tab("Library", systemImage: "books.vertical.fill", value: AppNavigationCoordinator.AppTab.library) {
                 TabContentView(
                     topLevelRoute: Route.Library.shared,
                     coordinator: appCoordinator.libraryCoordinator,
-                    title: "Library"
+                    title: "Library",
+                    onNavigateTabRoute: handleTabRoute,
+                    onSwitchToSettingsTab: switchToSettingsTab
                 )
             }
             Tab("Feed", systemImage: "newspaper.fill", value: AppNavigationCoordinator.AppTab.feed) {
                 TabContentView(
                     topLevelRoute: Route.Feed(category: nil, timeRange: nil),
                     coordinator: appCoordinator.feedCoordinator,
-                    title: "Feed"
+                    title: "Feed",
+                    onNavigateTabRoute: handleTabRoute,
+                    onSwitchToSettingsTab: switchToSettingsTab
                 )
             }
             Tab("Search", systemImage: "magnifyingglass", value: AppNavigationCoordinator.AppTab.search) {
                 TabContentView(
                     topLevelRoute: Route.Search.shared,
                     coordinator: appCoordinator.searchCoordinator,
-                    title: "Search"
+                    title: "Search",
+                    onNavigateTabRoute: handleTabRoute,
+                    onSwitchToSettingsTab: switchToSettingsTab
                 )
             }
             Tab("Settings", systemImage: "gearshape.fill", value: AppNavigationCoordinator.AppTab.settings) {
                 TabContentView(
                     topLevelRoute: Route.Settings.shared,
                     coordinator: appCoordinator.settingsCoordinator,
-                    title: "Settings"
+                    title: "Settings",
+                    onNavigateTabRoute: handleTabRoute,
+                    onSwitchToSettingsTab: switchToSettingsTab
                 )
             }
         }
         .tabBarMinimizeBehavior(.never)
-        .tint(nativeTint)
+        .tint(themeTintState.tint)
         .tabViewBottomAccessory(isEnabled: miniPlayerState.visible && !playerExpanded) {
             MiniPlayerAccessoryView(
                 state: miniPlayerState,
@@ -133,36 +205,48 @@ struct NativeNavContentView: View {
                     },
                     onNavigate: { route in
                         self.playerExpanded = false
-                        switch appCoordinator.selectedTab {
-                        case .playlists: appCoordinator.playlistsCoordinator.push(route)
-                        case .library: appCoordinator.libraryCoordinator.push(route)
-                        case .feed: appCoordinator.feedCoordinator.push(route)
-                        case .search: appCoordinator.searchCoordinator.push(route)
-                        case .settings: appCoordinator.settingsCoordinator.push(route)
+                        if !handleTabRouteIfNeeded(route) {
+                            appCoordinator.currentTabCoordinator().push(route)
                         }
+                    },
+                    onImportPlaylist: { playlist in
+                        self.playerExpanded = false
+                        self.pendingImportPlaylist = playlist
                     }
                 )
-
-                ThemeTintObserverView { hex in
-                    if let color = Color(themeHex: hex), self.nativeTint != color {
-                        self.nativeTint = color
-                    }
-                }
             }
             .frame(width: 1, height: 1)
             .allowsHitTesting(false)
+        }
+        .alert(
+            "Import Playlist",
+            isPresented: Binding(
+                get: { pendingImportPlaylist != nil },
+                set: { if !$0 { pendingImportPlaylist = nil } }
+            ),
+            presenting: pendingImportPlaylist
+        ) { playlist in
+            Button("Import & View") {
+                let importedRoute = IosMiniPlayerBridgeKt.iosConfirmImportPlaylist(playlist: playlist)
+                pendingImportPlaylist = nil
+                playerExpanded = false
+                appCoordinator.currentTabCoordinator().push(importedRoute)
+            }
+            Button("Cancel", role: .cancel) {
+                pendingImportPlaylist = nil
+            }
+        } message: { playlist in
+            Text(
+                "Title: \(playlist.playlistTitle)\nCreated by: \(playlist.playlistCreatedBy)\nTracks: \(playlist.songsList.count)"
+            )
         }
         .fullScreenCover(isPresented: $playerExpanded) {
             GlobalPlayerComposeView(
                 initialExpanded: true,
                 onNavigate: { route in
                     self.playerExpanded = false
-                    switch appCoordinator.selectedTab {
-                    case .playlists: appCoordinator.playlistsCoordinator.push(route)
-                    case .library: appCoordinator.libraryCoordinator.push(route)
-                    case .feed: appCoordinator.feedCoordinator.push(route)
-                    case .search: appCoordinator.searchCoordinator.push(route)
-                    case .settings: appCoordinator.settingsCoordinator.push(route)
+                    if !handleTabRouteIfNeeded(route) {
+                        appCoordinator.currentTabCoordinator().push(route)
                     }
                 },
                 onHeightChanged: { expanded in
@@ -171,7 +255,7 @@ struct NativeNavContentView: View {
                 onVisibilityChanged: { _ in }
             )
             .ignoresSafeArea(.all)
-            .presentationBackground(.black)
+            .presentationBackground(.clear)
         }
     }
 }
@@ -180,6 +264,7 @@ struct NativeNavContentView: View {
 private struct SharedTrackDeepLinkObserverView: UIViewControllerRepresentable {
     let onTrackLoaded: () -> Void
     let onNavigate: (Route) -> Void
+    let onImportPlaylist: (Route.PlaylistDetail) -> Void
 
     func makeUIViewController(context: Context) -> UIViewController {
         let viewController = IosMiniPlayerBridgeKt.SharedTrackDeepLinkObserverViewController(
@@ -191,6 +276,11 @@ private struct SharedTrackDeepLinkObserverView: UIViewControllerRepresentable {
             onNavigate: { route in
                 DispatchQueue.main.async {
                     self.onNavigate(route)
+                }
+            },
+            onImportPlaylist: { playlist in
+                DispatchQueue.main.async {
+                    self.onImportPlaylist(playlist)
                 }
             }
         )
@@ -204,42 +294,5 @@ private struct SharedTrackDeepLinkObserverView: UIViewControllerRepresentable {
         IosMiniPlayerBridgeKt.disposeSharedTrackDeepLinkObserverViewController(
             controller: uiViewController
         )
-    }
-}
-
-@available(iOS 26.1, *)
-private struct ThemeTintObserverView: UIViewControllerRepresentable {
-    let onTintChanged: (String) -> Void
-
-    func makeUIViewController(context: Context) -> UIViewController {
-        let viewController = IosThemeTintBridgeKt.ThemeTintObserverViewController(
-            onTintChanged: { hex in
-                DispatchQueue.main.async {
-                    self.onTintChanged(hex)
-                }
-            }
-        )
-        viewController.view.backgroundColor = .clear
-        return viewController
-    }
-
-    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
-}
-
-private extension Color {
-    init?(themeHex: String) {
-        let cleaned = themeHex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-        guard (cleaned.count == 6 || cleaned.count == 8),
-              let value = UInt64(cleaned, radix: 16) else {
-            return nil
-        }
-
-        let hasAlpha = cleaned.count == 8
-        let red = Double((value >> (hasAlpha ? 24 : 16)) & 0xFF) / 255.0
-        let green = Double((value >> (hasAlpha ? 16 : 8)) & 0xFF) / 255.0
-        let blue = Double((value >> (hasAlpha ? 8 : 0)) & 0xFF) / 255.0
-        let alpha = hasAlpha ? Double(value & 0xFF) / 255.0 : 1.0
-
-        self.init(.sRGB, red: red, green: green, blue: blue, opacity: alpha)
     }
 }

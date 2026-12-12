@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rld.justlisten.navigation.LocalNativeBottomOverlayPadding
 import com.rld.justlisten.viewmodel.screens.settings.SettingsState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -53,14 +54,15 @@ fun EqualizerEditorSheet(
         "Vocal Booster" to listOf(-3f, 0f, 5f, 4f, -1f)
     )
     val presetNames = listOf("Flat", "Bass Booster", "Rock", "Pop", "Classical", "Vocal Booster")
+    val bottomOverlayPadding = LocalNativeBottomOverlayPadding.current
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp)
-            .padding(top = 8.dp, bottom = 24.dp)
-            .navigationBarsPadding(),
+            .padding(top = 8.dp, bottom = 24.dp + bottomOverlayPadding)
+            .then(if (bottomOverlayPadding == 0.dp) Modifier.navigationBarsPadding() else Modifier),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         // Drag handle / Title Row

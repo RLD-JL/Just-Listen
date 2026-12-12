@@ -42,6 +42,9 @@ fun appModule() = module {
     single<CommentsRepository> { CommentsRepositoryImpl(get()) }
     single<NotificationRepository> { NotificationRepositoryImpl(get()) }
     single<ArtistDashboardRepository> { ArtistDashboardRepositoryImpl(get()) }
+    single<ArtistProfileRepository> { ArtistProfileRepositoryImpl(get(), get()) }
+    single<LyricsRepository> { LyricsRepositoryImpl() }
+    single<SmartPlaylistRepository> { SmartPlaylistRepositoryImpl(get()) }
     single { PlayHistoryTracker(get(), get()) }
     
     // ViewModels
@@ -53,8 +56,8 @@ fun appModule() = module {
     viewModel { SeeAllViewModel(get(), get()) }
     viewModel { ArtistProfileViewModel(get(), get(), get()) }
     viewModel { FeedViewModel(get(), get(), get(), get()) }
-    viewModel { ArtistDashboardViewModel(get(), get()) }
+    viewModel { ArtistDashboardViewModel(get(), get(), get()) }
     viewModel { CommentsViewModel(get(), get()) }
     single { SettingsViewModel(get(), get(), get(), get()) }
-    viewModel { PlayerViewModel(get(), get(), get(), get(), get(), get(), get(), get(), Dispatchers.IO) }
+    viewModel { PlayerViewModel(get(), get(), get(), get(), get(), get(), get(), get(), Dispatchers.IO, get()) }
 }

@@ -29,6 +29,7 @@ fun PlaylistScreenHost(navController: NavHostController) {
     val musicPlayer = LocalMusicPlayer.current
     val repository: LibraryRepository = koinInject()
     val state by viewModel.playlistState.collectAsState()
+    val iosCallbacks = LocalIosNavigationCallbacks.current
 
     CollectNavigationEvents(viewModel, navController)
 
@@ -69,7 +70,10 @@ fun PlaylistScreenHost(navController: NavHostController) {
                     queryPlaylist = action.queryPlaylist,
                     selectedTimeRange = action.selectedTimeRange
                 )
-                PlaylistScreenAction.NotificationsClicked -> navController.navigate(Route.Notifications)
+                PlaylistScreenAction.NotificationsClicked -> {
+                    iosCallbacks?.onNavigateToNotifications?.invoke()
+                        ?: navController.navigate(Route.Notifications)
+                }
                 is PlaylistScreenAction.ArtistClicked -> viewModel.onArtistClicked(
                     action.artistId,
                     action.artistName
@@ -88,6 +92,7 @@ fun PlaylistDetailScreenHost(
     val musicPlayer = LocalMusicPlayer.current
     val repository: LibraryRepository = koinInject()
     val state by viewModel.playlistDetailState.collectAsState()
+    val iosCallbacks = LocalIosNavigationCallbacks.current
 
     LaunchedEffect(args) { viewModel.load(args) }
     CollectNavigationEvents(viewModel, navController)
@@ -135,7 +140,8 @@ fun PlaylistDetailScreenHost(
                 PlaylistDetailAction.DismissConnectPrompt -> viewModel.dismissConnectPrompt()
                 PlaylistDetailAction.ConnectAudiusPressed -> {
                     viewModel.dismissConnectPrompt()
-                    navController.navigate(Route.Settings)
+                    iosCallbacks?.onSwitchToSettingsTab?.invoke()
+                        ?: navController.navigate(Route.Settings)
                 }
             }
         }

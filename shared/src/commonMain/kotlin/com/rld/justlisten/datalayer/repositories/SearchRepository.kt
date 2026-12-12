@@ -13,6 +13,7 @@ import com.rld.justlisten.datalayer.webservices.apis.searchcalls.AutocompleteUse
 import com.rld.justlisten.viewmodel.screens.playlist.PlaylistItem
 import com.rld.justlisten.viewmodel.screens.search.SearchEnum
 import com.rld.justlisten.viewmodel.screens.search.TrackItem
+import kotlinx.coroutines.CancellationException
 
 data class AutocompleteSuggestions(
     val tracks: List<TrackItem> = emptyList(),
@@ -52,7 +53,7 @@ class SearchRepositoryImpl(
             webservices.searchFor(search, searchEnum)?.data?.map { playlistModel ->
                 PlaylistItem(playlistModel)
             }?.toList() ?: emptyList()
-        }.getOrElse { emptyList() }
+        }.getOrElse { if (it is CancellationException) throw it else emptyList() }
     }
 
     override suspend fun searchForTracks(
@@ -63,7 +64,7 @@ class SearchRepositoryImpl(
             webservices.searchFor(search, searchEnum)?.data?.map { playlistModel ->
                 TrackItem(playlistModel)
             }?.toList() ?: emptyList()
-        }.getOrElse { emptyList() }
+        }.getOrElse { if (it is CancellationException) throw it else emptyList() }
     }
 
     override suspend fun searchAutocomplete(query: String): AutocompleteSuggestions {
@@ -78,25 +79,25 @@ class SearchRepositoryImpl(
                 playlists = combinedPlaylists,
                 users = autocompleteData.users
             )
-        }.getOrElse { AutocompleteSuggestions() }
+        }.getOrElse { if (it is CancellationException) throw it else AutocompleteSuggestions() }
     }
 
     override suspend fun searchForTracksPaginated(query: String, offset: Int, limit: Int): List<TrackItem> {
         return runCatching {
             webservices.searchForTracksPaginated(query, offset, limit)?.data?.map { TrackItem(it) } ?: emptyList()
-        }.getOrElse { emptyList() }
+        }.getOrElse { if (it is CancellationException) throw it else emptyList() }
     }
 
     override suspend fun searchForPlaylistsPaginated(query: String, offset: Int, limit: Int): List<PlaylistItem> {
         return runCatching {
             webservices.searchForPlaylistsPaginated(query, offset, limit)?.data?.map { PlaylistItem(it) } ?: emptyList()
-        }.getOrElse { emptyList() }
+        }.getOrElse { if (it is CancellationException) throw it else emptyList() }
     }
 
     override suspend fun searchForUsersPaginated(query: String, offset: Int, limit: Int): List<AutocompleteUser> {
         return runCatching {
             webservices.searchForUsersPaginated(query, offset, limit)?.data ?: emptyList()
-        }.getOrElse { emptyList() }
+        }.getOrElse { if (it is CancellationException) throw it else emptyList() }
     }
 }
 

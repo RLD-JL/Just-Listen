@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import com.rld.justlisten.ui.bottombars.playbar.components.PlayerBottomBar
 import com.rld.justlisten.ui.bottombars.sheets.BottomSheetScreen
 import com.rld.justlisten.ui.bottombars.sheets.SheetLayout
+import com.rld.justlisten.ui.utils.PlatformBackHandler
 import com.rld.justlisten.viewmodel.player.PlayerUiState
 import com.rld.justlisten.ui.actions.PlayerAction
 import kotlinx.coroutines.launch
@@ -135,20 +136,25 @@ fun PlayerBarSheetContent(
                     }
                 }
 
-                else -> ModalBottomSheet(
-                    onDismissRequest = { currentBottomSheet = null },
-                    sheetState = secondarySheetState,
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrimColor = Color.Black.copy(alpha = 0.5f),
-                    shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-                    dragHandle = { BottomSheetDefaults.DragHandle() }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight(0.75f)
+                else -> {
+                    PlatformBackHandler(enabled = true) {
+                        closeSheet()
+                    }
+                    ModalBottomSheet(
+                        onDismissRequest = { currentBottomSheet = null },
+                        sheetState = secondarySheetState,
+                        containerColor = MaterialTheme.colorScheme.background,
+                        scrimColor = Color.Black.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+                        dragHandle = { BottomSheetDefaults.DragHandle() }
                     ) {
-                        secondarySheetContent(currentSheet, closeSheet)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .fillMaxHeight(0.75f)
+                        ) {
+                            secondarySheetContent(currentSheet, closeSheet)
+                        }
                     }
                 }
             }

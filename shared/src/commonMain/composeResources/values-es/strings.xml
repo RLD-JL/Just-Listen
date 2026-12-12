@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Navigation Tabs -->
+    <string name="nav_playlists">Listas</string>
+    <string name="nav_library">Biblioteca</string>
+    <string name="nav_feed">Novedades</string>
+    <string name="nav_search">Buscar</string>
+    <string name="nav_settings">Ajustes</string>
+    <string name="nav_support">Apoyar</string>
+
+    <!-- Common Actions -->
+    <string name="action_retry">Reintentar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_create">Crear</string>
+    <string name="action_clear_all">Borrar todo</string>
+    <string name="action_new">Nueva</string>
+    <string name="action_play">Reproducir</string>
+    <string name="action_play_all">Reproducir todo</string>
+    <string name="action_scan">Escanear</string>
+    <string name="action_play_track">Reproducir %1$s</string>
+    <string name="action_add_to_queue">Añadir %1$s a la cola</string>
+
+    <!-- Player Bottom Tabs & States -->
+    <string name="player_tab_up_next">SIGUIENTE</string>
+    <string name="player_tab_lyrics">LETRAS</string>
+    <string name="player_tab_related">SIMILARES</string>
+    <string name="lyrics_loading">Buscando letras…</string>
+    <string name="lyrics_not_found">No se encontraron letras</string>
+    <string name="lyrics_not_found_for_track">No pudimos encontrar letras para &quot;%1$s&quot;.</string>
+    <string name="lyrics_play_track_prompt">Reproduce una pista para ver la letra.</string>
+    <string name="lyrics_unsynced">LETRAS SIN SINCRONIZAR</string>
+    <string name="lyrics_seek_to">Ir a la letra: %1$s</string>
+    <string name="lyrics_instrumental">Pista instrumental</string>
+    <string name="lyrics_instrumental_subtitle">Disfruta la música: no se detectaron voces.</string>
+    <string name="related_empty">No se encontraron pistas relacionadas</string>
+    <string name="related_empty_subtitle">Reproduce más pistas o comprueba tu conexión para descubrir música similar.</string>
+    <string name="player_added_to_queue">Se añadió &quot;%1$s&quot; a la cola</string>
+
+    <!-- Library Section Headers & Cards -->
+    <string name="library_title">Biblioteca</string>
+    <string name="library_last_played">Reproducido recientemente</string>
+    <string name="library_my_collection">Mi colección</string>
+    <string name="library_favorites">Favoritos</string>
+    <string name="library_most_played">Más escuchadas</string>
+    <string name="library_playlists">Listas</string>
+    <string name="library_create_playlist">Crear lista</string>
+    <string name="library_new_collection">Nueva colección</string>
+    <string name="library_offline_downloads">Descargas sin conexión</string>
+    <string name="library_local_music">Música local</string>
+    <string name="library_smart_playlists">Listas inteligentes</string>
+    <string name="library_new_smart_playlist">Nueva lista inteligente</string>
+    <string name="library_my_local_playlists">Mis listas locales</string>
+    <string name="library_my_audius_playlists">Mis listas de Audius</string>
+    <string name="library_music_insights">Estadísticas</string>
+    <string name="library_time_capsule">Cápsula del tiempo</string>
+    <string name="library_artist_portal">Portal de artistas</string>
+    <string name="library_tracks_count">%1$d pistas</string>
+    <string name="library_custom_count">%1$d personalizadas</string>
+    <string name="library_offline_downloading_count">%1$d guardadas • %2$d descargando</string>
+    <string name="library_offline_encrypted_count">%1$d cifradas</string>
+    <string name="library_scanning">Escaneando…</string>
+    <string name="library_device_tracks_count">%1$d pistas locales</string>
+    <string name="library_scan_device">Escanear dispositivo</string>
+
+    <!-- Settings Section Headers & Labels -->
+    <string name="settings_title">Ajustes</string>
+    <string name="settings_active_palette">Paleta activa: %1$s</string>
+    <string name="settings_audius_account">Cuenta de Audius</string>
+    <string name="settings_connect_audius">Conectar Audius</string>
+    <string name="settings_connect_audius_subtitle">Sincroniza favoritos y listas en la nube</string>
+    <string name="settings_log_out">Cerrar sesión</string>
+    <string name="settings_sync_synced">Biblioteca sincronizada</string>
+    <string name="settings_sync_syncing">Sincronizando %1$d elementos…</string>
+    <string name="settings_sync_failed">Error de sincronización</string>
+    <string name="settings_appearance">Apariencia y estilo</string>
+    <string name="settings_dark_theme">Tema oscuro</string>
+    <string name="settings_theme_customizer">Personalizar tema</string>
+    <string name="settings_theme_customizer_subtitle">Ajusta colores personalizados y temas del sistema</string>
+    <string name="settings_liquid_glass">Navegación Liquid Glass</string>
+    <string name="settings_liquid_glass_subtitle">Usa la barra de pestañas y el minirreproductor nativos de iOS</string>
+    <string name="settings_support_navigation">Apoyo y navegación</string>
+    <string name="settings_support_tab">Pestaña de apoyo en navegación</string>
+    <string name="settings_playback">Opciones de reproducción</string>
+    <string name="settings_autoplay">Reproducción automática continua</string>
+    <string name="settings_crossfade">Fundido entre pistas</string>
+    <string name="settings_volume_normalization">Normalización de volumen</string>
+    <string name="settings_audio_controls">Controles de audio</string>
+    <string name="settings_equalizer">Ecualizador de audio</string>
+    <string name="settings_sleep_utilities">Utilidades de sueño</string>
+    <string name="settings_sleep_timer">Temporizador</string>
+    <string name="settings_sleep_timer_subtitle">Pausa la reproducción automáticamente tras un tiempo</string>
+    <string name="settings_offline_data_saver">Sin conexión y ahorro de datos</string>
+    <string name="settings_wifi_only_preload">Precarga solo con Wi-Fi</string>
+    <string name="settings_wifi_only_preload_subtitle">Precarga las próximas pistas solo con conexión Wi-Fi</string>
+    <string name="settings_wifi_only_download">Descargas sin conexión solo con Wi-Fi</string>
+    <string name="settings_wifi_only_download_subtitle">Descarga pistas cifradas para escuchar sin conexión solo con Wi-Fi</string>
+    <string name="settings_encrypted_offline_storage">Almacenamiento cifrado sin conexión</string>
+    <string name="settings_clear_offline">Borrar descargas sin conexión</string>
+    <string name="settings_clear_offline_title">¿Borrar descargas sin conexión?</string>
+    <string name="settings_clear_offline_toast">Descargas sin conexión borradas</string>
+    <string name="settings_privacy_moderation">Privacidad y moderación</string>
+    <string name="settings_blocked_users">Usuarios bloqueados</string>
+    <string name="settings_blocked_users_count">%1$d usuarios bloqueados</string>
+    <string name="settings_about">Acerca de</string>
+    <string name="settings_app_version">Versión de la app %1$s</string>
+</resources>

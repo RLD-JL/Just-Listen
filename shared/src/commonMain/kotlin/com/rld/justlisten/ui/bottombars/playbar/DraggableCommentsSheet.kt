@@ -42,6 +42,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import com.rld.justlisten.ui.utils.PlatformBackHandler
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -151,6 +152,8 @@ internal fun BoxScope.DraggableCommentsSheet(
             currentOnDismissRequest()
         }
     }
+
+    PlatformBackHandler(enabled = true, onBack = dismiss)
 
     Box(
         modifier = Modifier

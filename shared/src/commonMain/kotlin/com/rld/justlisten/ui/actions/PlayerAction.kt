@@ -38,4 +38,6 @@ sealed interface PlayerAction {
     data object ConnectAudiusPressed : PlayerAction
     data class ToggleAutoplay(val enabled: Boolean) : PlayerAction
     data class PlayRecommendedTrack(val songId: String) : PlayerAction
+    data class SetPlaybackSpeed(val speed: Float) : PlayerAction
+    data class SkipBy(val deltaMs: Long) : PlayerAction
 }

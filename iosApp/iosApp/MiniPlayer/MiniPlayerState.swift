@@ -112,4 +112,8 @@ struct PlayerStateObserverComposeView: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+
+    static func dismantleUIViewController(_ uiViewController: UIViewController, coordinator: ()) {
+        IosMiniPlayerBridgeKt.disposePlayerStateObserverViewController(controller: uiViewController)
+    }
 }

@@ -207,3 +207,35 @@ fun LocalDb.getTopArtistFromHistory(): Triple<UserModel, Long, Long>? {
         Triple(user, plays, totalDurationSec)
     }).executeAsOneOrNull()
 }
+
+data class PlayLogEntry(
+    val songId: String,
+    val playedAt: Long,
+    val durationPlayed: Long,
+    val completed: Boolean,
+)
+
+fun LocalDb.getPlayLogsForInsights(): List<PlayLogEntry> {
+    return libraryQueries.getPlayLogsForInsights(mapper = { songId, playedAt, durationPlayed, completed ->
+        PlayLogEntry(
+            songId = songId,
+            playedAt = playedAt,
+            durationPlayed = durationPlayed,
+            completed = completed != 0L,
+        )
+    }).executeAsList()
+}
+
+fun LocalDb.getPlayLogsSince(sinceTimestamp: Long): List<PlayLogEntry> {
+    return libraryQueries.getPlayLogsSince(
+        sinceTimestamp = sinceTimestamp,
+        mapper = { songId, playedAt, durationPlayed, completed ->
+            PlayLogEntry(
+                songId = songId,
+                playedAt = playedAt,
+                durationPlayed = durationPlayed,
+                completed = completed != 0L,
+            )
+        }
+    ).executeAsList()
+}

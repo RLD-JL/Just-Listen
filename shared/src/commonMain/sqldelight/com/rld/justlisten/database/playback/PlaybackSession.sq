@@ -1,0 +1,40 @@
+import kotlin.Boolean;
+
+CREATE TABLE PlaybackSession (
+    id INTEGER PRIMARY KEY NOT NULL DEFAULT 1,
+    queueJson TEXT NOT NULL,
+    currentIndex INTEGER NOT NULL DEFAULT 0,
+    positionMs INTEGER NOT NULL DEFAULT 0,
+    isShuffleEnabled INTEGER AS Boolean NOT NULL DEFAULT 0,
+    repeatMode TEXT NOT NULL DEFAULT 'NONE',
+    playbackSpeed REAL NOT NULL DEFAULT 1.0,
+    updatedAt INTEGER NOT NULL DEFAULT 0
+);
+
+getPlaybackSession:
+SELECT * FROM PlaybackSession WHERE id = 1;
+
+upsertPlaybackSession:
+INSERT OR REPLACE INTO PlaybackSession(
+    id,
+    queueJson,
+    currentIndex,
+    positionMs,
+    isShuffleEnabled,
+    repeatMode,
+    playbackSpeed,
+    updatedAt
+)
+VALUES (
+    1,
+    :queueJson,
+    :currentIndex,
+    :positionMs,
+    :isShuffleEnabled,
+    :repeatMode,
+    :playbackSpeed,
+    :updatedAt
+);
+
+clearPlaybackSession:
+DELETE FROM PlaybackSession;

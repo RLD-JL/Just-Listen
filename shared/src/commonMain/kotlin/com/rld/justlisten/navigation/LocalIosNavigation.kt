@@ -5,7 +5,9 @@ import androidx.compose.ui.unit.dp
 
 data class IosNavigationCallbacks(
     val onNavigate: (Route) -> Unit,
-    val onPopBackStack: () -> Unit
+    val onPopBackStack: () -> Unit,
+    val onNavigateToNotifications: () -> Unit = { onNavigate(Route.Notifications) },
+    val onSwitchToSettingsTab: () -> Unit = { onNavigate(Route.Settings) },
 )
 
 val LocalIosNavigationCallbacks = staticCompositionLocalOf<IosNavigationCallbacks?> { null }

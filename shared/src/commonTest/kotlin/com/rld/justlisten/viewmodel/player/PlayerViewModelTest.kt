@@ -561,6 +561,96 @@ class PlayerViewModelTest {
 
         collectJob.cancel()
     }
+
+    @Test
+    fun testToggleAutoplayPreservesSavedEqPresetAndBands() = runTest(testDispatcher) {
+        val collectJob = launch { viewModel.playerUiState.collect {} }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val savedEqBands = "4.0,2.0,-2.0,2.0,5.0"
+        val current = fakeSettingsRepo.getSettingsInfo()
+        fakeSettingsRepo.saveSettingsInfo(
+            hasNavigationSupportOn = current.hasNavigationSupportOn,
+            isDarkThemeOn = current.isDarkThemeOn,
+            palletColor = current.palletColor,
+            customPrimary = current.customPrimary,
+            customSecondary = current.customSecondary,
+            customBackground = current.customBackground,
+            customSurface = current.customSurface,
+            isFirstLaunch = current.isFirstLaunch,
+            isOngoingStreamEnabled = true,
+            isEqEnabled = true,
+            eqPreset = "Rock",
+            eqBands = savedEqBands,
+        )
+
+        // Toggle Autoplay OFF -> EQ settings must remain intact
+        viewModel.onAction(PlayerAction.ToggleAutoplay(false))
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val afterOff = fakeSettingsRepo.getSettingsInfo()
+        assertFalse(afterOff.isOngoingStreamEnabled)
+        assertTrue(afterOff.isEqEnabled)
+        assertEquals("Rock", afterOff.eqPreset)
+        assertEquals(savedEqBands, afterOff.eqBands)
+
+        // Toggle Autoplay ON -> EQ settings must still remain intact
+        viewModel.onAction(PlayerAction.ToggleAutoplay(true))
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val afterOn = fakeSettingsRepo.getSettingsInfo()
+        assertTrue(afterOn.isOngoingStreamEnabled)
+        assertTrue(afterOn.isEqEnabled)
+        assertEquals("Rock", afterOn.eqPreset)
+        assertEquals(savedEqBands, afterOn.eqBands)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testSetPlaybackSpeedClampsAndUpdatesUiStateAndPlayer() = runTest(testDispatcher) {
+        val collectJob = launch { viewModel.playerUiState.collect {} }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        viewModel.onAction(PlayerAction.SetPlaybackSpeed(1.5f))
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(1.5f, viewModel.playerUiState.value.playbackSpeed)
+        assertEquals(1.5f, fakeMusicPlayer.lastPlaybackSpeed)
+        assertEquals(1.5, fakeSettingsRepo.getSettingsInfo().playbackSpeed)
+
+        // Below minimum clamps to 0.5f
+        viewModel.onAction(PlayerAction.SetPlaybackSpeed(0.1f))
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(0.5f, viewModel.playerUiState.value.playbackSpeed)
+        assertEquals(0.5f, fakeMusicPlayer.lastPlaybackSpeed)
+        assertEquals(0.5, fakeSettingsRepo.getSettingsInfo().playbackSpeed)
+
+        // Above maximum clamps to 2.0f
+        viewModel.onAction(PlayerAction.SetPlaybackSpeed(3.25f))
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(2.0f, viewModel.playerUiState.value.playbackSpeed)
+        assertEquals(2.0f, fakeMusicPlayer.lastPlaybackSpeed)
+        assertEquals(2.0, fakeSettingsRepo.getSettingsInfo().playbackSpeed)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testSkipBySeeksAccuratelyAndClampsAtZero() = runTest(testDispatcher) {
+        fakeMusicPlayer.setPlaybackPosition(25_000L)
+
+        viewModel.onAction(PlayerAction.SkipBy(15_000L))
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(40_000L, fakeMusicPlayer.lastSeekPosition)
+
+        viewModel.onAction(PlayerAction.SkipBy(-10_000L))
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(30_000L, fakeMusicPlayer.lastSeekPosition)
+
+        viewModel.onAction(PlayerAction.SkipBy(-60_000L))
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(0L, fakeMusicPlayer.lastSeekPosition)
+    }
 }
 
 // ── FAKES IMPLEMENTATION ───────────────────────────────────────────
@@ -667,6 +757,8 @@ class FakeMusicPlayer : MusicPlayer {
     var skipToPreviousCalled = false
     var refreshMetadataCalled = false
     var playMediaCalledWithId: String? = null
+    var lastSeekPosition: Long? = null
+    var lastPlaybackSpeed: Float? = null
     val addedTracksToQueue = mutableListOf<com.rld.justlisten.viewmodel.interfaces.Item>()
 
     private val _playbackState = MutableStateFlow(
@@ -691,7 +783,13 @@ class FakeMusicPlayer : MusicPlayer {
     override fun stop() {
         setPlaybackStatus(PlaybackStatus.STOPPED)
     }
-    override fun seekTo(position: Long) {}
+    override fun seekTo(position: Long) {
+        lastSeekPosition = position
+        _playbackPosition.value = position
+    }
+    override fun setPlaybackSpeed(speed: Float) {
+        lastPlaybackSpeed = speed
+    }
     override fun setShuffleModeEnabled(enabled: Boolean) {}
     override fun setRepeatMode(repeatMode: RepeatMode) {}
     override fun playMedia(mediaId: String) {
@@ -810,6 +908,10 @@ class FakeMusicPlayer : MusicPlayer {
 
     fun setCurrentPlaylist(list: List<MediaMetadata>) {
         _currentPlaylist.value = list
+    }
+
+    fun setPlaybackPosition(position: Long) {
+        _playbackPosition.value = position
     }
 }
 
@@ -952,7 +1054,14 @@ class FakeSettingsRepository : SettingsRepository {
         isOngoingStreamEnabled = false,
         isEqEnabled = false,
         eqPreset = "Flat",
-        eqBands = ""
+        eqBands = "",
+        isCrossfadeEnabled = false,
+        crossfadeDurationSeconds = 5L,
+        crossfadeStyle = "Smooth Blend",
+        isVolumeNormalizationEnabled = false,
+        wifiOnlyPreload = false,
+        wifiOnlyDownload = true,
+        playbackSpeed = 1.0
     )
     override fun saveSettingsInfo(
         hasNavigationSupportOn: Boolean,
@@ -968,8 +1077,7 @@ class FakeSettingsRepository : SettingsRepository {
         eqPreset: String,
         eqBands: String
     ) {
-        info = SettingsInfo(
-            id = 1L,
+        info = info.copy(
             hasNavigationSupportOn = hasNavigationSupportOn,
             isDarkThemeOn = isDarkThemeOn,
             palletColor = palletColor,
@@ -984,10 +1092,27 @@ class FakeSettingsRepository : SettingsRepository {
             eqBands = eqBands
         )
     }
-    override var isCrossfadeEnabled: Boolean = false
-    override var crossfadeDurationSeconds: Double = 5.0
-    override var crossfadeStyle: String = "Radio Segue"
-    override var isVolumeNormalizationEnabled: Boolean = false
+    override var isCrossfadeEnabled: Boolean
+        get() = info.isCrossfadeEnabled
+        set(value) { info = info.copy(isCrossfadeEnabled = value) }
+    override var crossfadeDurationSeconds: Double
+        get() = info.crossfadeDurationSeconds.toDouble()
+        set(value) { info = info.copy(crossfadeDurationSeconds = value.toLong()) }
+    override var crossfadeStyle: String
+        get() = info.crossfadeStyle
+        set(value) { info = info.copy(crossfadeStyle = value) }
+    override var isVolumeNormalizationEnabled: Boolean
+        get() = info.isVolumeNormalizationEnabled
+        set(value) { info = info.copy(isVolumeNormalizationEnabled = value) }
+    override var wifiOnlyPreload: Boolean
+        get() = info.wifiOnlyPreload
+        set(value) { info = info.copy(wifiOnlyPreload = value) }
+    override var wifiOnlyDownload: Boolean
+        get() = info.wifiOnlyDownload
+        set(value) { info = info.copy(wifiOnlyDownload = value) }
+    override var playbackSpeed: Float
+        get() = info.playbackSpeed.toFloat()
+        set(value) { info = info.copy(playbackSpeed = value.toDouble()) }
     override fun getSettingsInfo(): SettingsInfo = info
 
     override fun blockUser(userId: String, username: String) {}

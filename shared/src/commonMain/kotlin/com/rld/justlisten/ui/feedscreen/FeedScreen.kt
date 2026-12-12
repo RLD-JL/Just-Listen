@@ -494,6 +494,7 @@ fun FeedTimelineRow(
                 model = remember(playlistItem.songIconList.songImageURL480px, context) {
                     ImageRequest.Builder(context)
                         .data(playlistItem.songIconList.songImageURL480px)
+                        .size(200, 200)
                         .build()
                 }
             )

@@ -7,6 +7,7 @@ import io.ktor.client.call.*
 import io.ktor.client.plugins.*
 import io.ktor.client.plugins.contentnegotiation.*
 import io.ktor.client.request.*
+import io.ktor.client.request.forms.FormDataContent
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
 import kotlinx.serialization.json.Json
@@ -44,6 +45,8 @@ open class ApiClient(
     val apiKey: String = "",
     val secureStorage: SecureStorage,
     httpClientEngine: HttpClientEngine? = null,
+    val enableVerboseLogging: Boolean = false,
+    val hostProvider: AudiusHostProvider = AudiusHostProvider(),
 ) {
     private val tokenMutex = Mutex()
 
@@ -60,24 +63,37 @@ open class ApiClient(
             socketTimeoutMillis = 15000
             requestTimeoutMillis = 30000
         }
-        install(io.ktor.client.plugins.logging.Logging) {
-            logger = object : io.ktor.client.plugins.logging.Logger {
-                override fun log(message: String) {
-                    co.touchlab.kermit.Logger.d { "KtorClient: $message" }
+        if (enableVerboseLogging) {
+            install(io.ktor.client.plugins.logging.Logging) {
+                logger = object : io.ktor.client.plugins.logging.Logger {
+                    override fun log(message: String) {
+                        co.touchlab.kermit.Logger.d { "KtorClient: ${sanitizeLogMessage(message)}" }
+                    }
                 }
-            }
-            level = io.ktor.client.plugins.logging.LogLevel.HEADERS
-            sanitizeHeader { name ->
-                name.equals("Authorization", ignoreCase = true) ||
-                    name.equals("X-API-KEY", ignoreCase = true) ||
-                    name.equals("Cookie", ignoreCase = true) ||
-                    name.equals("Set-Cookie", ignoreCase = true)
+                level = io.ktor.client.plugins.logging.LogLevel.HEADERS
+                sanitizeHeader { name ->
+                    name.equals("Authorization", ignoreCase = true) ||
+                        name.equals("X-API-KEY", ignoreCase = true) ||
+                        name.equals("Cookie", ignoreCase = true) ||
+                        name.equals("Set-Cookie", ignoreCase = true)
+                }
             }
         }
         install(HttpRequestRetry) {
             maxRetries = 3
-            retryIf { _, response -> response.status.value in 500..599 }
-            delayMillis { retry -> retry * 1000L }
+            retryIf { _, response ->
+                response.status.value in 500..599 ||
+                    response.status == HttpStatusCode.TooManyRequests ||
+                    response.status == HttpStatusCode.RequestTimeout
+            }
+            retryOnException(maxRetries = 3, retryOnTimeout = true)
+            exponentialDelay(
+                base = 2.0,
+                baseDelayMs = 250L,
+                maxDelayMs = 10_000L,
+                randomizationMs = 250L,
+                respectRetryAfterHeader = true,
+            )
         }
         defaultRequest {
             if (apiKey.isNotBlank()) {
@@ -100,6 +116,11 @@ open class ApiClient(
     val client = (httpClientEngine?.let { HttpClient(it, configureClient) }
         ?: HttpClient(configureClient)).apply {
         sendPipeline.intercept(io.ktor.client.request.HttpSendPipeline.State) {
+            if (context.attributes.contains(GUEST_CREDENTIALS)) {
+                // Strip credentials after defaultRequest has merged its headers.
+                context.headers.remove("Authorization")
+                context.url.parameters.remove("user_id")
+            }
             if (context.url.encodedPath.contains("/unsplash")) {
                 context.headers.remove("Authorization")
                 context.headers.remove("X-API-KEY")
@@ -108,6 +129,27 @@ open class ApiClient(
         }
     }
 
+    @PublishedApi
+    internal fun resolveBaseUrl(endpoint: String): String {
+        // Keep OAuth token exchange & refresh pinned to the primary Audius gateway.
+        if (endpoint.startsWith("/oauth/token")) {
+            return Constants.BASEURL
+        }
+        return hostProvider.currentHost()
+    }
+
+    @PublishedApi
+    internal fun recordHostResult(
+        host: String,
+        statusCode: Int? = null,
+        failedWithException: Boolean = false,
+    ) {
+        if (failedWithException || (statusCode != null && statusCode >= 500)) {
+            hostProvider.recordFailure(host)
+        } else if (statusCode != null && statusCode in 200..499) {
+            hostProvider.recordSuccess(host)
+        }
+    }
 
     @PublishedApi
     internal suspend fun syncRequestCredentials(): SyncRequestCredentials? {
@@ -133,18 +175,19 @@ open class ApiClient(
             if (failedToken != null && !currentToken.isNullOrBlank() && currentToken != failedToken) {
                 return TokenRefreshResult.Success
             }
-            if (refreshToken == null) return TokenRefreshResult.Rejected
+            if (refreshToken.isNullOrBlank()) return TokenRefreshResult.Rejected
             val url = "${Constants.BASEURL}/v1/oauth/token"
             try {
                 val response = client.post(url) {
-                    attributes.put(SYNC_CREDENTIALS, true)
-                    // Avoid infinite loops by overriding the bearer token for this request
-                    header("Authorization", "")
-                    contentType(ContentType.Application.FormUrlEncoded)
+                    applyGuestCredentials()
                     setBody(
-                        "grant_type=refresh_token" +
-                        "&refresh_token=$refreshToken" +
-                        "&client_id=$apiKey"
+                        FormDataContent(
+                            Parameters.build {
+                                append("grant_type", "refresh_token")
+                                append("refresh_token", refreshToken)
+                                append("client_id", apiKey)
+                            }
+                        )
                     )
                 }
                 if (response.status.isSuccess()) {
@@ -158,12 +201,13 @@ open class ApiClient(
                         secureStorage.saveToken("refresh_token", tokenResponse.refreshToken)
                     }
                     TokenRefreshResult.Success
-                } else if (response.status.value in 400..499 &&
-                    response.status != HttpStatusCode.RequestTimeout &&
-                    response.status != HttpStatusCode.TooManyRequests
+                } else if (response.status == HttpStatusCode.BadRequest ||
+                    response.status == HttpStatusCode.Unauthorized
                 ) {
                     TokenRefreshResult.Rejected
                 } else {
+                    // A blocked or missing endpoint does not prove that the saved
+                    // refresh token is invalid. Preserve it so a later retry can recover.
                     TokenRefreshResult.Unavailable
                 }
             } catch (e: Exception) {
@@ -184,9 +228,15 @@ open class ApiClient(
         SyncRequestCredentials(secureStorage.getToken("user_id").orEmpty(), token)
     }
 
-    suspend inline fun <reified T : Any> getResponse(endpoint: String): T? {
-        val url = "${Constants.BASEURL}/v1$endpoint"
-        Logger.d { "ApiClient: GET request to: $url" }
+    suspend inline fun <reified T : Any> getResponse(
+        endpoint: String,
+        allowGuestFallback: Boolean = false,
+    ): T? {
+        val baseHost = resolveBaseUrl(endpoint)
+        val url = "$baseHost/v1$endpoint"
+        if (enableVerboseLogging) {
+            Logger.d { "ApiClient: GET request to: ${sanitizeLogMessage(url)}" }
+        }
         return try {
             // Apply account context to the concrete URL, not only defaultRequest:
             // endpoint query construction can otherwise discard default parameters.
@@ -194,19 +244,39 @@ open class ApiClient(
             val tokenBeforeRequest = credentials?.token ?: secureStorage.getToken("access_token")
             var response = client.get(url) { applySyncCredentials(credentials) }
             if (response.status == HttpStatusCode.Unauthorized) {
+                val canUseGuest = allowGuestFallback && currentCoroutineContext()[SyncSession] == null
                 when (refreshTokenResult(tokenBeforeRequest)) {
                     TokenRefreshResult.Success -> {
                         credentials = syncRequestCredentials() ?: accountRequestCredentials()
                         response = client.get(url) { applySyncCredentials(credentials) }
+                        // The token endpoint accepted our refresh credential. A
+                        // profile/discovery rejection must not erase that valid
+                        // refresh token and force the user through login again.
+                        if (response.status == HttpStatusCode.Unauthorized && !canUseGuest) {
+                            throw ApiRequestException(
+                                statusCode = response.status.value,
+                                isTransient = true,
+                                message = "Request rejected after successful token refresh; preserving session for retry",
+                            )
+                        }
                     }
-                    TokenRefreshResult.Unavailable -> throw ApiRequestException(
-                        statusCode = response.status.value,
-                        isTransient = true,
-                        message = "Authentication could not be refreshed while the service is unavailable",
-                    )
+                    TokenRefreshResult.Unavailable -> {
+                        if (!canUseGuest) throw ApiRequestException(
+                            statusCode = response.status.value,
+                            isTransient = true,
+                            message = "Authentication could not be refreshed while the service is unavailable",
+                        )
+                    }
                     TokenRefreshResult.Rejected -> Unit
                 }
+                // Public discovery must also work when refresh is temporarily
+                // unavailable or the replacement token is rejected. Account-bound
+                // synchronization must never be downgraded to a guest request.
+                if (response.status == HttpStatusCode.Unauthorized && canUseGuest) {
+                    response = client.get(url) { applyGuestCredentials() }
+                }
             }
+            recordHostResult(baseHost, statusCode = response.status.value)
             if (response.status.isSuccess()) {
                 response.body<T>()
             } else {
@@ -216,13 +286,17 @@ open class ApiClient(
                     isTransient = statusCode >= 500 ||
                         response.status == HttpStatusCode.RequestTimeout ||
                         response.status == HttpStatusCode.TooManyRequests,
-                    message = "HTTP error $statusCode fetching $url",
+                    message = "HTTP error $statusCode fetching ${sanitizeLogMessage(url)}",
                 )
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: ApiRequestException) {
+            Logger.e(e) { "Error fetching ${sanitizeLogMessage(url)}" }
+            throw e
         } catch (e: Exception) {
-            Logger.e(e) { "Error fetching $url" }
+            recordHostResult(baseHost, failedWithException = true)
+            Logger.e(e) { "Error fetching ${sanitizeLogMessage(url)}" }
             throw e
         }
     }
@@ -231,39 +305,50 @@ open class ApiClient(
         postResponse<T, String>(endpoint, null)
 
     suspend inline fun <reified T : Any, reified B : Any> postResponse(endpoint: String, body: B?): T? {
-        val url = "${Constants.BASEURL}/v1$endpoint"
-        Logger.d { "ApiClient: POST request to: $url" }
+        val baseHost = resolveBaseUrl(endpoint)
+        val url = "$baseHost/v1$endpoint"
+        val isOAuthTokenEndpoint = endpoint.startsWith("/oauth/token")
+        if (enableVerboseLogging) {
+            Logger.d { "ApiClient: POST request to: ${sanitizeLogMessage(url)}" }
+        }
         return try {
-            var credentials = syncRequestCredentials()
-            val tokenBeforeRequest = credentials?.token ?: secureStorage.getToken("access_token")
+            var credentials = if (isOAuthTokenEndpoint) null else (syncRequestCredentials() ?: accountRequestCredentials())
+            val tokenBeforeRequest = if (isOAuthTokenEndpoint) null else (credentials?.token ?: secureStorage.getToken("access_token"))
             var response = client.post(url) {
-                applySyncCredentials(credentials)
-                if (body != null) {
-                    if (body is String) {
-                        contentType(ContentType.Application.FormUrlEncoded)
-                    } else {
-                        contentType(ContentType.Application.Json)
-                    }
-                    setBody(body)
+                if (isOAuthTokenEndpoint) {
+                    applyGuestCredentials()
+                } else {
+                    applySyncCredentials(credentials)
                 }
+                applyRequestBody(body)
             }
-            if (response.status == HttpStatusCode.Unauthorized) {
-                val refreshed = refreshToken(tokenBeforeRequest)
-                if (refreshed) {
-                    credentials = syncRequestCredentials()
-                    response = client.post(url) {
-                        applySyncCredentials(credentials)
-                        if (body != null) {
-                            if (body is String) {
-                                contentType(ContentType.Application.FormUrlEncoded)
-                            } else {
-                                contentType(ContentType.Application.Json)
-                            }
-                            setBody(body)
+            if (!isOAuthTokenEndpoint && response.status == HttpStatusCode.Unauthorized) {
+                when (refreshTokenResult(tokenBeforeRequest)) {
+                    TokenRefreshResult.Success -> {
+                        credentials = syncRequestCredentials() ?: accountRequestCredentials()
+                        response = client.post(url) {
+                            applySyncCredentials(credentials)
+                            applyRequestBody(body)
+                        }
+                        if (response.status == HttpStatusCode.Unauthorized) {
+                            throw ApiRequestException(
+                                statusCode = response.status.value,
+                                isTransient = true,
+                                message = "Request rejected after successful token refresh; preserving session for retry",
+                            )
                         }
                     }
+                    TokenRefreshResult.Unavailable -> {
+                        throw ApiRequestException(
+                            statusCode = response.status.value,
+                            isTransient = true,
+                            message = "Authentication could not be refreshed while the service is unavailable",
+                        )
+                    }
+                    TokenRefreshResult.Rejected -> Unit
                 }
             }
+            recordHostResult(baseHost, statusCode = response.status.value)
             if (response.status.isSuccess()) {
                 response.body<T>()
             } else {
@@ -273,60 +358,84 @@ open class ApiClient(
                     isTransient = statusCode >= 500 ||
                         response.status == HttpStatusCode.RequestTimeout ||
                         response.status == HttpStatusCode.TooManyRequests,
-                    message = "HTTP error $statusCode posting to $url",
+                    message = "HTTP error $statusCode posting to ${sanitizeLogMessage(url)}",
                 )
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: ApiRequestException) {
+            Logger.e(e) { "Error posting to ${sanitizeLogMessage(url)}" }
+            throw e
         } catch (e: Exception) {
-            Logger.e(e) { "Error posting to $url" }
+            recordHostResult(baseHost, failedWithException = true)
+            Logger.e(e) { "Error posting to ${sanitizeLogMessage(url)}" }
             throw e
         }
     }
 
-    suspend inline fun <reified T : Any> putResponse(endpoint: String, body: Any? = null): T? {
-        val url = "${Constants.BASEURL}/v1$endpoint"
-        Logger.d { "ApiClient: PUT request to: $url" }
+    suspend inline fun <reified T : Any> putResponse(endpoint: String): T? =
+        putResponse<T, String>(endpoint, null)
+
+    suspend inline fun <reified T : Any, reified B : Any> putResponse(endpoint: String, body: B?): T? {
+        val baseHost = resolveBaseUrl(endpoint)
+        val url = "$baseHost/v1$endpoint"
+        if (enableVerboseLogging) {
+            Logger.d { "ApiClient: PUT request to: ${sanitizeLogMessage(url)}" }
+        }
         return try {
-            var credentials = syncRequestCredentials()
+            var credentials = syncRequestCredentials() ?: accountRequestCredentials()
             val tokenBeforeRequest = credentials?.token ?: secureStorage.getToken("access_token")
             var response = client.put(url) {
                 applySyncCredentials(credentials)
-                if (body != null) {
-                    if (body is String) {
-                        contentType(ContentType.Application.FormUrlEncoded)
-                    } else {
-                        contentType(ContentType.Application.Json)
-                    }
-                    setBody(body)
-                }
+                applyRequestBody(body)
             }
             if (response.status == HttpStatusCode.Unauthorized) {
-                val refreshed = refreshToken(tokenBeforeRequest)
-                if (refreshed) {
-                    credentials = syncRequestCredentials()
-                    response = client.put(url) {
-                        applySyncCredentials(credentials)
-                        if (body != null) {
-                            if (body is String) {
-                                contentType(ContentType.Application.FormUrlEncoded)
-                            } else {
-                                contentType(ContentType.Application.Json)
-                            }
-                            setBody(body)
+                when (refreshTokenResult(tokenBeforeRequest)) {
+                    TokenRefreshResult.Success -> {
+                        credentials = syncRequestCredentials() ?: accountRequestCredentials()
+                        response = client.put(url) {
+                            applySyncCredentials(credentials)
+                            applyRequestBody(body)
+                        }
+                        if (response.status == HttpStatusCode.Unauthorized) {
+                            throw ApiRequestException(
+                                statusCode = response.status.value,
+                                isTransient = true,
+                                message = "Request rejected after successful token refresh; preserving session for retry",
+                            )
                         }
                     }
+                    TokenRefreshResult.Unavailable -> {
+                        throw ApiRequestException(
+                            statusCode = response.status.value,
+                            isTransient = true,
+                            message = "Authentication could not be refreshed while the service is unavailable",
+                        )
+                    }
+                    TokenRefreshResult.Rejected -> Unit
                 }
             }
+            recordHostResult(baseHost, statusCode = response.status.value)
             if (response.status.isSuccess()) {
                 response.body<T>()
             } else {
-                throw Exception("HTTP error ${response.status.value} putting to $url")
+                val statusCode = response.status.value
+                throw ApiRequestException(
+                    statusCode = statusCode,
+                    isTransient = statusCode >= 500 ||
+                        response.status == HttpStatusCode.RequestTimeout ||
+                        response.status == HttpStatusCode.TooManyRequests,
+                    message = "HTTP error $statusCode putting to ${sanitizeLogMessage(url)}",
+                )
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: ApiRequestException) {
+            Logger.e(e) { "Error putting to ${sanitizeLogMessage(url)}" }
+            throw e
         } catch (e: Exception) {
-            Logger.e(e) { "Error putting to $url" }
+            recordHostResult(baseHost, failedWithException = true)
+            Logger.e(e) { "Error putting to ${sanitizeLogMessage(url)}" }
             throw e
         }
     }
@@ -338,38 +447,45 @@ open class ApiClient(
         endpoint: String,
         body: B?,
     ): T? {
-        val url = "${Constants.BASEURL}/v1$endpoint"
+        val baseHost = resolveBaseUrl(endpoint)
+        val url = "$baseHost/v1$endpoint"
+        if (enableVerboseLogging) {
+            Logger.d { "ApiClient: DELETE request to: ${sanitizeLogMessage(url)}" }
+        }
         return try {
-            var credentials = syncRequestCredentials()
+            var credentials = syncRequestCredentials() ?: accountRequestCredentials()
             val tokenBeforeRequest = credentials?.token ?: secureStorage.getToken("access_token")
             var response = client.delete(url) {
                 applySyncCredentials(credentials)
-                if (body != null) {
-                    if (body is String) {
-                        contentType(ContentType.Application.FormUrlEncoded)
-                    } else {
-                        contentType(ContentType.Application.Json)
-                    }
-                    setBody(body)
-                }
+                applyRequestBody(body)
             }
             if (response.status == HttpStatusCode.Unauthorized) {
-                val refreshed = refreshToken(tokenBeforeRequest)
-                if (refreshed) {
-                    credentials = syncRequestCredentials()
-                    response = client.delete(url) {
-                        applySyncCredentials(credentials)
-                        if (body != null) {
-                            if (body is String) {
-                                contentType(ContentType.Application.FormUrlEncoded)
-                            } else {
-                                contentType(ContentType.Application.Json)
-                            }
-                            setBody(body)
+                when (refreshTokenResult(tokenBeforeRequest)) {
+                    TokenRefreshResult.Success -> {
+                        credentials = syncRequestCredentials() ?: accountRequestCredentials()
+                        response = client.delete(url) {
+                            applySyncCredentials(credentials)
+                            applyRequestBody(body)
+                        }
+                        if (response.status == HttpStatusCode.Unauthorized) {
+                            throw ApiRequestException(
+                                statusCode = response.status.value,
+                                isTransient = true,
+                                message = "Request rejected after successful token refresh; preserving session for retry",
+                            )
                         }
                     }
+                    TokenRefreshResult.Unavailable -> {
+                        throw ApiRequestException(
+                            statusCode = response.status.value,
+                            isTransient = true,
+                            message = "Authentication could not be refreshed while the service is unavailable",
+                        )
+                    }
+                    TokenRefreshResult.Rejected -> Unit
                 }
             }
+            recordHostResult(baseHost, statusCode = response.status.value)
             if (response.status.isSuccess()) {
                 response.body<T>()
             } else {
@@ -379,13 +495,17 @@ open class ApiClient(
                     isTransient = statusCode >= 500 ||
                         response.status == HttpStatusCode.RequestTimeout ||
                         response.status == HttpStatusCode.TooManyRequests,
-                    message = "HTTP error $statusCode deleting from $url",
+                    message = "HTTP error $statusCode deleting from ${sanitizeLogMessage(url)}",
                 )
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: ApiRequestException) {
+            Logger.e(e) { "Error deleting from ${sanitizeLogMessage(url)}" }
+            throw e
         } catch (e: Exception) {
-            Logger.e(e) { "Error deleting from $url" }
+            recordHostResult(baseHost, failedWithException = true)
+            Logger.e(e) { "Error deleting from ${sanitizeLogMessage(url)}" }
             throw e
         }
     }
@@ -395,6 +515,38 @@ open class ApiClient(
 internal data class SyncRequestCredentials(val userId: String, val token: String)
 
 private val SYNC_CREDENTIALS = AttributeKey<Boolean>("sync-credentials")
+private val GUEST_CREDENTIALS = AttributeKey<Boolean>("guest-credentials")
+
+private val SENSITIVE_QUERY_PARAM_REGEX =
+    Regex("([?&](?:code|code_verifier|refresh_token|access_token|client_id|state)=)[^&\\s]+", RegexOption.IGNORE_CASE)
+
+@PublishedApi
+internal fun sanitizeLogMessage(message: String): String =
+    SENSITIVE_QUERY_PARAM_REGEX.replace(message, "$1***")
+
+@PublishedApi
+internal inline fun <reified B : Any> HttpRequestBuilder.applyRequestBody(body: B?) {
+    if (body == null) return
+    when (body) {
+        is FormDataContent -> setBody<FormDataContent>(body)
+        is String -> {
+            contentType(ContentType.Application.FormUrlEncoded)
+            setBody<String>(body)
+        }
+        else -> {
+            contentType(ContentType.Application.Json)
+            setBody(body)
+        }
+    }
+}
+
+@PublishedApi
+internal fun HttpRequestBuilder.applyGuestCredentials() {
+    attributes.put(SYNC_CREDENTIALS, true)
+    attributes.put(GUEST_CREDENTIALS, true)
+    headers.remove("Authorization")
+    url.parameters.remove("user_id")
+}
 
 @PublishedApi
 internal fun HttpRequestBuilder.applySyncCredentials(credentials: SyncRequestCredentials?) {
@@ -404,3 +556,4 @@ internal fun HttpRequestBuilder.applySyncCredentials(credentials: SyncRequestCre
     header("Authorization", "Bearer ${credentials.token}")
     if (credentials.userId.isNotBlank()) url.parameters["user_id"] = credentials.userId
 }
+

@@ -14,7 +14,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.MusicOff
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.VolumeDown
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -26,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rld.justlisten.navigation.LocalNativeBottomOverlayPadding
 import com.rld.justlisten.ui.LocalMusicPlayer
 import com.rld.justlisten.media.PlaybackStatus
 import com.rld.justlisten.ui.utils.SleepTimerService
@@ -52,14 +55,15 @@ fun TimerSetup(
 
     // Predefined capsules
     val presets = listOf("5", "10", "15", "30", "45", "60", "90", "120", "Custom")
+    val bottomOverlayPadding = LocalNativeBottomOverlayPadding.current
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 8.dp, bottom = 24.dp)
-            .navigationBarsPadding(),
+            .padding(top = 8.dp, bottom = 24.dp + bottomOverlayPadding)
+            .then(if (bottomOverlayPadding == 0.dp) Modifier.navigationBarsPadding() else Modifier),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -133,6 +137,72 @@ fun TimerSetup(
                             fontSize = 13.sp
                         )
                     }
+                }
+            }
+        }
+
+        // 2.5 End of Current Track quick action
+        val isEndOfTrackActive = sleepTimerService.isEndOfTrackActive()
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = if (isEndOfTrackActive) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+                }
+            ),
+            border = if (isEndOfTrackActive) {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+            } else null
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        sleepTimerService.startEndOfTrackTimer()
+                        coroutineScope.launch { scaffoldState.bottomSheetState.partialExpand() }
+                        showToast("Sleeper active: pauses at end of current track")
+                    }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "End of Current Track",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Pause automatically once the current track finishes",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                    )
+                }
+                if (isEndOfTrackActive) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "Active",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }

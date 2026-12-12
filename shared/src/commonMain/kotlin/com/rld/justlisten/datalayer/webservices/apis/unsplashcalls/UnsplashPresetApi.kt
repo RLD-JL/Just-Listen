@@ -2,10 +2,11 @@ package com.rld.justlisten.datalayer.webservices.apis.unsplashcalls
 
 import com.rld.justlisten.datalayer.utils.Constants
 import com.rld.justlisten.datalayer.webservices.ApiClient
-import io.ktor.client.call.*
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.*
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.encodeURLParameter
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -41,8 +42,11 @@ suspend fun ApiClient.getUnsplashPhotos(
     page: Int = 1,
     perPage: Int = 18
 ): List<UnsplashPhoto>? {
-    val url = "${Constants.BASEURL}/unsplash/search/photos?query=$query&page=$page&per_page=$perPage"
-    co.touchlab.kermit.Logger.d { "UnsplashPresetApi: Starting GET request to URL: $url" }
+    val encodedQuery = query.encodeURLParameter()
+    val url = "${Constants.BASEURL}/unsplash/search/photos?query=$encodedQuery&page=$page&per_page=$perPage"
+    if (enableVerboseLogging) {
+        co.touchlab.kermit.Logger.d { "UnsplashPresetApi: Starting GET request to URL: $url" }
+    }
     return try {
         val response = client.get(url) {
             header("Origin", "https://audius.co")
@@ -52,16 +56,22 @@ suspend fun ApiClient.getUnsplashPhotos(
                 requestTimeoutMillis = 40000
             }
         }
-        co.touchlab.kermit.Logger.d { "UnsplashPresetApi: Received response with status: ${response.status}" }
+        if (enableVerboseLogging) {
+            co.touchlab.kermit.Logger.d { "UnsplashPresetApi: Received response with status: ${response.status}" }
+        }
         if (response.status.value in 200..299) {
             val bodyString = response.bodyAsText()
-            co.touchlab.kermit.Logger.d { "UnsplashPresetApi: Body snippet (first 500 chars): ${bodyString.take(500)}" }
+            if (enableVerboseLogging) {
+                co.touchlab.kermit.Logger.d { "UnsplashPresetApi: Body snippet (first 500 chars): ${bodyString.take(500)}" }
+            }
             val searchResponse = json.decodeFromString<UnsplashSearchResponse>(bodyString)
             searchResponse.results
         } else {
             co.touchlab.kermit.Logger.w { "UnsplashPresetApi: Non-success status: ${response.status.value}" }
             null
         }
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         co.touchlab.kermit.Logger.e(e) { "UnsplashPresetApi: Exception occurred for $url" }
         null

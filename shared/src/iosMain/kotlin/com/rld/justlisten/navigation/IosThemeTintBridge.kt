@@ -5,12 +5,20 @@ import com.rld.justlisten.viewmodel.settings.SettingsViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.koin.mp.KoinPlatform
 import platform.UIKit.UIColor
 import platform.UIKit.UIViewController
+
+data class IosThemeAppearance(
+    val primaryHex: String,
+    val isDarkTheme: Boolean,
+    val isSettingsLoaded: Boolean,
+    val isFirstLaunch: Boolean,
+)
 
 private fun SettingsState.nativePrimaryHex(): String = when (palletColor) {
     "Green" -> "388E67"
@@ -27,7 +35,7 @@ private fun SettingsState.nativePrimaryHex(): String = when (palletColor) {
 }
 
 private class IosThemeTintObserverController(
-    private val onTintChanged: (String) -> Unit,
+    private val onThemeChanged: (IosThemeAppearance) -> Unit,
 ) : UIViewController(nibName = null, bundle = null) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -38,15 +46,30 @@ private class IosThemeTintObserverController(
         val settingsViewModel = KoinPlatform.getKoin().get<SettingsViewModel>()
         scope.launch {
             settingsViewModel.settingsState
-                .map(SettingsState::nativePrimaryHex)
+                .map { state ->
+                    IosThemeAppearance(
+                        primaryHex = state.nativePrimaryHex(),
+                        isDarkTheme = state.isDarkThemeOn,
+                        isSettingsLoaded = state.isSettingsLoaded,
+                        isFirstLaunch = state.isFirstLaunch,
+                    )
+                }
                 .distinctUntilChanged()
-                .collect(onTintChanged)
+                .collect(onThemeChanged)
         }
     }
+
+    fun dispose() = scope.cancel()
 }
 
 // A UIKit observer lets the SwiftUI navigation shell follow the Compose theme
-// without introducing another Compose/Metal surface.
+// and onboarding state without introducing another Compose/Metal surface.
 fun ThemeTintObserverViewController(
-    onTintChanged: (String) -> Unit,
-): UIViewController = IosThemeTintObserverController(onTintChanged)
+    onThemeChanged: (IosThemeAppearance) -> Unit,
+): UIViewController = IosThemeTintObserverController(onThemeChanged)
+
+fun disposeThemeTintObserverViewController(
+    controller: UIViewController,
+) {
+    (controller as? IosThemeTintObserverController)?.dispose()
+}

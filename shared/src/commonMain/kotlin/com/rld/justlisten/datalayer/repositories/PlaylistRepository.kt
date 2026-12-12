@@ -94,7 +94,7 @@ class PlaylistRepositoryImpl(
             } else {
                 false
             }
-        }.getOrElse { false }
+        }.getOrElse { if (it is CancellationException) throw it else false }
     }
 
     override suspend fun unrepostTrack(trackId: String): Boolean {
@@ -106,7 +106,7 @@ class PlaylistRepositoryImpl(
             } else {
                 false
             }
-        }.getOrElse { false }
+        }.getOrElse { if (it is CancellationException) throw it else false }
     }
 
     override suspend fun repostPlaylist(playlistId: String): Boolean {
@@ -118,7 +118,7 @@ class PlaylistRepositoryImpl(
             } else {
                 false
             }
-        }.getOrElse { false }
+        }.getOrElse { if (it is CancellationException) throw it else false }
     }
 
     override suspend fun unrepostPlaylist(playlistId: String): Boolean {
@@ -130,7 +130,7 @@ class PlaylistRepositoryImpl(
             } else {
                 false
             }
-        }.getOrElse { false }
+        }.getOrElse { if (it is CancellationException) throw it else false }
     }
 
     override suspend fun getPlaylist(
@@ -206,11 +206,20 @@ class PlaylistRepositoryImpl(
                 }
 
                 PlayListEnum.CREATED_BY_USER -> {
-                    withContext(Dispatchers.IO) { localDb.getCustomPlaylistSongs(songsList) }.map { playlistModel ->
+                    val tracks = withContext(Dispatchers.IO) {
+                        if (songsList.isEmpty()) {
+                            emptyList()
+                        } else {
+                            songsList.chunked(SQLITE_BIND_CHUNK_SIZE).flatMap { chunk ->
+                                localDb.getCustomPlaylistSongs(chunk)
+                            }
+                        }
+                    }
+                    tracks.map { playlistModel ->
                         val isFavorite = favoriteIds.contains(playlistModel.id)
                         val isReposted = playlistModel.hasCurrentUserReposted || isTrackReposted(playlistModel.id)
                         PlaylistItem(playlistModel, isFavorite = isFavorite, isReposted = isReposted)
-                    }.toList()
+                    }
                 }
 
                 PlayListEnum.TIME_CAPSULE -> {
@@ -250,5 +259,9 @@ class PlaylistRepositoryImpl(
         return runCatching {
             webservices.getTrackDetails(trackId)
         }.getOrElse { if (it is CancellationException) throw it else null }
+    }
+
+    private companion object {
+        const val SQLITE_BIND_CHUNK_SIZE = 500
     }
 }

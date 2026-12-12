@@ -16,9 +16,16 @@ import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonNames
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import io.ktor.client.request.forms.FormDataContent
+import io.ktor.http.Parameters
+import io.ktor.http.encodeURLParameter
+import io.ktor.http.encodeURLPathPart
 import co.touchlab.kermit.Logger
 
 
@@ -73,11 +80,15 @@ suspend fun ApiClient.exchangeCodeForTokens(
 ): TokenResponse? {
     return postResponse(
         "/oauth/token",
-        "grant_type=authorization_code" +
-        "&code=$code" +
-        "&code_verifier=$codeVerifier" +
-        "&redirect_uri=$redirectUri" +
-        "&client_id=$apiKey"
+        FormDataContent(
+            Parameters.build {
+                append("grant_type", "authorization_code")
+                append("code", code)
+                append("code_verifier", codeVerifier)
+                append("redirect_uri", redirectUri)
+                append("client_id", apiKey)
+            }
+        )
     )
 }
 
@@ -105,12 +116,13 @@ data class UserFavoritesResponse(
 )
 
 suspend fun ApiClient.getUserFavorites(userId: String): List<CloudFavorite> {
+    val encodedUserId = userId.encodeURLPathPart()
     val pageSize = 100
     val favorites = mutableListOf<CloudFavorite>()
     var offset = 0
     repeat(100) {
         val response: UserFavoritesResponse? =
-            getResponse("/users/$userId/favorites?limit=$pageSize&offset=$offset")
+            getResponse("/users/$encodedUserId/favorites?limit=$pageSize&offset=$offset")
         val page = response?.data.orEmpty()
         favorites += page
         if (page.size < pageSize) return favorites.distinctBy { it.type to it.itemId }
@@ -125,12 +137,14 @@ data class TrackDetailsResponse(
 )
 
 suspend fun ApiClient.getTrackDetails(trackId: String): PlayListModel? {
-    val response: TrackDetailsResponse? = getResponse("/tracks/$trackId")
+    val response: TrackDetailsResponse? = getResponse("/tracks/${trackId.encodeURLPathPart()}")
     return response?.data
 }
 
 suspend fun ApiClient.getUserFavoriteTracks(userId: String): List<PlayListModel> {
-    Logger.d { "ApiClient: Requesting GET /users/$userId/favorites for tracks" }
+    if (enableVerboseLogging) {
+        Logger.d { "ApiClient: Requesting GET /users/$userId/favorites for tracks" }
+    }
     return getFavoriteTracks(getUserFavorites(userId))
 }
 
@@ -145,50 +159,63 @@ suspend fun ApiClient.getFavoriteTracks(favorites: List<CloudFavorite>): List<Pl
 suspend fun ApiClient.getFavoriteTrackDetailsByRemoteId(
     trackIds: Collection<String>,
 ): Map<String, PlayListModel> = coroutineScope {
-    val chunkedTrackIds = trackIds.chunked(5)
-    val fetchedTracks = linkedMapOf<String, PlayListModel>()
-    for (chunk in chunkedTrackIds) {
-        val deferred = chunk.map { trackId ->
-            async {
+    val semaphore = Semaphore(4)
+    val deferred = trackIds.distinct().map { trackId ->
+        async {
+            semaphore.withPermit {
                 try {
                     getTrackDetails(trackId)?.let { trackId to it }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
                     Logger.e(e) { "ApiClient: Error fetching track details for favorite $trackId" }
                     null
                 }
             }
         }
-        fetchedTracks.putAll(deferred.awaitAll().filterNotNull())
+    }
+    val fetchedTracks = linkedMapOf<String, PlayListModel>()
+    deferred.awaitAll().filterNotNull().forEach { (id, track) ->
+        fetchedTracks[id] = track
     }
     fetchedTracks
 }
 
 suspend fun ApiClient.getUserPlaylists(userId: String): List<PlayListModel> {
-    Logger.d { "ApiClient: Requesting GET /users/$userId/playlists" }
-    val response: com.rld.justlisten.datalayer.webservices.apis.playlistcalls.PlayListResponse? = getResponse("/users/$userId/playlists")
+    if (enableVerboseLogging) {
+        Logger.d { "ApiClient: Requesting GET /users/$userId/playlists" }
+    }
+    val response: com.rld.justlisten.datalayer.webservices.apis.playlistcalls.PlayListResponse? =
+        getResponse("/users/${userId.encodeURLPathPart()}/playlists")
     return response?.data ?: emptyList()
 }
 
 suspend fun ApiClient.getUserFavoritePlaylists(userId: String): List<PlayListModel> = coroutineScope {
-    Logger.d { "ApiClient: Requesting GET /users/$userId/favorites for playlists" }
+    if (enableVerboseLogging) {
+        Logger.d { "ApiClient: Requesting GET /users/$userId/favorites for playlists" }
+    }
     val favorites = getUserFavorites(userId)
     val playlistIds = favorites.filter {
         it.type.equals("SaveType.playlist", ignoreCase = true) ||
         it.type.equals("SaveType.album", ignoreCase = true) ||
         it.type.equals("playlist", ignoreCase = true) ||
         it.type.equals("album", ignoreCase = true)
-    }.map { it.itemId }
-    
+    }.map { it.itemId }.distinct()
+
+    val semaphore = Semaphore(4)
     val deferredPlaylists = playlistIds.map { playlistId ->
         async {
-            try {
-                val response: com.rld.justlisten.datalayer.webservices.apis.playlistcalls.PlayListResponse? = getResponse("/playlists/$playlistId")
-                response?.data?.firstOrNull()
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                Logger.e(e) { "ApiClient: Error fetching playlist details for favorite $playlistId" }
-                null
+            semaphore.withPermit {
+                try {
+                    val response: com.rld.justlisten.datalayer.webservices.apis.playlistcalls.PlayListResponse? =
+                        getResponse("/playlists/${playlistId.encodeURLPathPart()}")
+                    response?.data?.firstOrNull()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logger.e(e) { "ApiClient: Error fetching playlist details for favorite $playlistId" }
+                    null
+                }
             }
         }
     }
@@ -224,7 +251,7 @@ data class UserProfileResponse(
 )
 
 suspend fun ApiClient.getUserProfile(userId: String): UserProfileModel? {
-    val response: UserProfileResponse? = getResponse("/users/$userId")
+    val response: UserProfileResponse? = getResponse("/users/${userId.encodeURLPathPart()}")
     return response?.data
 }
 
@@ -247,9 +274,9 @@ suspend fun ApiClient.getUserFeed(
     filter: String = "all",
     tracksOnly: Boolean? = null
 ): FeedResponse? {
-    var url = "/users/$userId/feed?limit=$limit&offset=$offset"
+    var url = "/users/${userId.encodeURLPathPart()}/feed?limit=$limit&offset=$offset"
     if (filter != "all") {
-        url += "&filter=$filter"
+        url += "&filter=${filter.encodeURLParameter()}"
     }
     if (tracksOnly != null) {
         url += "&tracks_only=$tracksOnly"
@@ -262,13 +289,23 @@ data class UsersListResponse(
     @SerialName("data") val data: List<UserProfileModel> = emptyList()
 )
 
-suspend fun ApiClient.getUserFollowers(userId: String): List<UserProfileModel> {
-    val response: UsersListResponse? = getResponse("/users/$userId/followers")
+suspend fun ApiClient.getUserFollowers(
+    userId: String,
+    limit: Int = 50,
+    offset: Int = 0,
+): List<UserProfileModel> {
+    val response: UsersListResponse? =
+        getResponse("/users/${userId.encodeURLPathPart()}/followers?limit=$limit&offset=$offset")
     return response?.data ?: emptyList()
 }
 
-suspend fun ApiClient.getUserFollowing(userId: String): List<UserProfileModel> {
-    val response: UsersListResponse? = getResponse("/users/$userId/following")
+suspend fun ApiClient.getUserFollowing(
+    userId: String,
+    limit: Int = 50,
+    offset: Int = 0,
+): List<UserProfileModel> {
+    val response: UsersListResponse? =
+        getResponse("/users/${userId.encodeURLPathPart()}/following?limit=$limit&offset=$offset")
     return response?.data ?: emptyList()
 }
 
@@ -291,6 +328,6 @@ data class UserCoinsResponse(
 )
 
 suspend fun ApiClient.getUserCoins(userId: String): List<UserCoinModel> {
-    val response: UserCoinsResponse? = getResponse("/users/$userId/coins")
+    val response: UserCoinsResponse? = getResponse("/users/${userId.encodeURLPathPart()}/coins")
     return response?.data ?: emptyList()
 }

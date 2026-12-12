@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalClipboard
 import com.rld.justlisten.util.clipEntryOf
+import com.rld.justlisten.util.rememberShareLauncher
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import com.rld.justlisten.navigation.Route
@@ -66,7 +67,7 @@ fun AnimatedToolBar(
             IconButton(modifier = Modifier.size(48.dp), onClick = { onBackButtonPressed(true) }) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = null,
+                    contentDescription = "Back",
                 )
             }
             Text(
@@ -79,11 +80,12 @@ fun AnimatedToolBar(
         }
         val clipboard = LocalClipboard.current
         val coroutineScope = rememberCoroutineScope()
+        val shareLauncher = rememberShareLauncher()
         Box {
             IconButton(
                 onClick = { showMenu = true },
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(48.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.MoreHoriz,
@@ -97,31 +99,48 @@ fun AnimatedToolBar(
                 expanded = showMenu,
                 onDismissRequest = { showMenu = false }
             ) {
+                fun buildPlaylistShareUrl(): String {
+                    val imageUrl = if (playlistDetailState.playlistIcon.isNotBlank()) {
+                        playlistDetailState.playlistIcon
+                    } else {
+                        playlistDetailState.songPlaylist.firstOrNull()?.songIconList?.songImageURL480px.orEmpty()
+                    }
+                    val playlistDetail = Route.PlaylistDetail(
+                        playlistId = playlistDetailState.playlistId,
+                        playlistIcon = imageUrl,
+                        playlistTitle = playlistDetailState.playlistName,
+                        playlistCreatedBy = playlistDetailState.playListCreatedBy,
+                        playlistEnum = playlistDetailState.playlistEnum,
+                        songsList = playlistDetailState.songPlaylist.map { it.id }
+                    )
+                    val base64Data = com.rld.justlisten.util.PlaylistShareUtils.exportPlaylist(playlistDetail)
+                    return com.rld.justlisten.util.playlistShareUrl(base64Data)
+                }
+
                 DropdownMenuItem(
                     text = { Text("Share playlist") },
                     onClick = {
                         showMenu = false
-                        val imageUrl = if (playlistDetailState.playlistIcon.isNotBlank()) {
-                            playlistDetailState.playlistIcon
-                        } else {
-                            playlistDetailState.songPlaylist.firstOrNull()?.songIconList?.songImageURL480px.orEmpty()
-                        }
-                        val playlistDetail = Route.PlaylistDetail(
-                            playlistId = playlistDetailState.playlistId,
-                            playlistIcon = imageUrl,
-                            playlistTitle = playlistDetailState.playlistName,
-                            playlistCreatedBy = playlistDetailState.playListCreatedBy,
-                            playlistEnum = playlistDetailState.playlistEnum,
-                            songsList = playlistDetailState.songPlaylist.map { it.id }
+                        val url = buildPlaylistShareUrl()
+                        val title = playlistDetailState.playlistName.ifBlank { "Playlist" }
+                        shareLauncher.share(
+                            text = "Check out \"$title\" on Just Listen\n$url",
+                            title = "Share $title",
                         )
-                        val base64Data = com.rld.justlisten.util.PlaylistShareUtils.exportPlaylist(playlistDetail)
-                        val url = "justlisten://playlist/import?data=$base64Data"
+                    },
+                    leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) }
+                )
+                DropdownMenuItem(
+                    text = { Text("Copy playlist link") },
+                    onClick = {
+                        showMenu = false
+                        val url = buildPlaylistShareUrl()
                         coroutineScope.launch {
                             clipboard.setClipEntry(clipEntryOf(url))
                         }
                         com.rld.justlisten.ui.utils.showToast("Playlist share link copied!")
                     },
-                    leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) }
+                    leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) }
                 )
                 if (playlistDetailState.playListCreatedBy == "ME" || playlistDetailState.playListCreatedBy == "ME (Audius)") {
                     DropdownMenuItem(

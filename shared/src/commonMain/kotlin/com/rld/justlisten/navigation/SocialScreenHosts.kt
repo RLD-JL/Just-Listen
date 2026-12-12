@@ -52,7 +52,7 @@ fun ArtistProfileScreenHost(
                 is ArtistProfileAction.ConnectAudiusPressed -> {
                     viewModel.dismissConnectPrompt()
                     if (iosCallbacks != null) {
-                        iosCallbacks.onNavigate(Route.Settings)
+                        iosCallbacks.onSwitchToSettingsTab()
                     } else {
                         navController.navigate(Route.Settings)
                     }
@@ -100,6 +100,13 @@ fun FeedScreenHost(
         }
     }
 
+    val pendingFeedFilter by FeedFilterBus.pendingFilter.collectAsState()
+    LaunchedEffect(pendingFeedFilter) {
+        val request = pendingFeedFilter ?: return@LaunchedEffect
+        viewModel.loadTrendingWithFilters(request.category, request.timeRange)
+        FeedFilterBus.clear(request.id)
+    }
+
     CollectNavigationEvents(viewModel, navController)
 
     com.rld.justlisten.ui.feedscreen.FeedScreen(
@@ -141,7 +148,7 @@ fun FeedScreenHost(
                 FeedAction.ConnectAudiusPressed -> {
                     viewModel.dismissConnectPrompt()
                     if (iosCallbacks != null) {
-                        iosCallbacks.onNavigate(Route.Settings)
+                        iosCallbacks.onSwitchToSettingsTab()
                     } else {
                         navController.navigate(Route.Settings)
                     }
@@ -159,10 +166,15 @@ fun FeedScreenHost(
 
 @Composable
 fun NotificationsScreenHost(navController: NavHostController) {
+    val iosCallbacks = LocalIosNavigationCallbacks.current
     com.rld.justlisten.ui.notifications.NotificationScreen(
-        onBackClicked = navController::popBackStack,
+        onBackClicked = {
+            iosCallbacks?.onPopBackStack?.invoke() ?: navController.popBackStack()
+        },
         onNavigateToArtist = { artistId, artistName ->
-            navController.navigate(Route.ArtistProfile(artistId, artistName))
+            val destination = Route.ArtistProfile(artistId, artistName)
+            iosCallbacks?.onNavigate?.invoke(destination)
+                ?: navController.navigate(destination)
         }
     )
 }

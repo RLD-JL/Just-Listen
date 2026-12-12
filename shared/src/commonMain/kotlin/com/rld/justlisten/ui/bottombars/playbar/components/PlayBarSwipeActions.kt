@@ -59,7 +59,11 @@ fun PlayBarSwipeActions(
     painterLoaded: (Painter) -> Unit,
     newDominantColor: (Int) -> Unit,
     playBarMinimizedClicked: () -> Unit,
-    playbackState: com.rld.justlisten.media.PlaybackState
+    playbackState: com.rld.justlisten.media.PlaybackState,
+    expandedArtworkSizeOverride: Float? = null,
+    expandedArtworkXOverride: Float? = null,
+    expandedArtworkYOverride: Float? = null,
+    onToggleFavorite: () -> Unit = {},
 ) {
     var swipeOffset by remember { mutableStateOf(0f) }
     var controlsWidthPx by remember { mutableIntStateOf(0) }
@@ -232,13 +236,12 @@ fun PlayBarSwipeActions(
         )
 
         val state by painter.state.collectAsState()
-        if (state is coil3.compose.AsyncImagePainter.State.Success) {
-            painterLoaded((state as coil3.compose.AsyncImagePainter.State.Success).painter)
-        }
-        
+
         LaunchedEffect(state) {
-            if (state is coil3.compose.AsyncImagePainter.State.Success) {
-                val image = (state as coil3.compose.AsyncImagePainter.State.Success).result.image
+            val successState = state as? coil3.compose.AsyncImagePainter.State.Success
+            if (successState != null) {
+                painterLoaded(successState.painter)
+                val image = successState.result.image
                 getImageDominantColor(image)?.let { colorInt ->
                     newDominantColor(colorInt)
                 }
@@ -311,13 +314,20 @@ fun PlayBarSwipeActions(
                     .layout { measurable, constraints ->
                         val fraction = currentFractionProvider()
                         val eased = FastOutSlowInEasing.transform(fraction)
-                        val w = widthSize(eased, screenWidth, screenHeight).dp.toPx().toInt()
-                        val h = heightSize(eased, screenWidth, screenHeight).dp.toPx().toInt()
+                        val targetSize = expandedArtworkSizeOverride
+                            ?: widthSize(1f, screenWidth, screenHeight)
+                        val targetX = expandedArtworkXOverride
+                            ?: offsetX(1f, screenWidth, screenHeight)
+                        val targetY = expandedArtworkYOverride
+                            ?: offsetY(1f, screenWidth, screenHeight)
+                        val sizeDp = lerp(49f, targetSize, eased)
+                        val w = sizeDp.dp.toPx().toInt()
+                        val h = sizeDp.dp.toPx().toInt()
                         val placeable = measurable.measure(
                             Constraints.fixed(w, h)
                         )
-                        val x = offsetX(eased, screenWidth, screenHeight).dp.toPx().toInt()
-                        val y = offsetY(eased, screenWidth, screenHeight).dp.toPx().toInt()
+                        val x = lerp(8f, targetX, eased).dp.toPx().toInt()
+                        val y = lerp(8f, targetY, eased).dp.toPx().toInt()
                         layout(w, h) {
                             placeable.place(x, y)
                         }
@@ -340,14 +350,17 @@ fun PlayBarSwipeActions(
                         key = { page -> playlist[page].id },
                     ) { page ->
                         val track = playlist[page]
+                        val pageImageUrl = track.artworkUrl ?: track.lowResArtworkUrl ?: ""
                         val pagePainter = rememberAsyncImagePainter(
-                            model = ImageRequest.Builder(context)
-                                .data(track.artworkUrl ?: track.lowResArtworkUrl ?: "")
-                                .placeholderMemoryCacheKey(track.lowResArtworkUrl)
-                                .memoryCachePolicy(CachePolicy.ENABLED)
-                                .diskCachePolicy(CachePolicy.ENABLED)
-                                .crossfade(false)
-                                .build()
+                            model = remember(pageImageUrl, track.lowResArtworkUrl, context) {
+                                ImageRequest.Builder(context)
+                                    .data(pageImageUrl)
+                                    .placeholderMemoryCacheKey(track.lowResArtworkUrl)
+                                    .memoryCachePolicy(CachePolicy.ENABLED)
+                                    .diskCachePolicy(CachePolicy.ENABLED)
+                                    .crossfade(false)
+                                    .build()
+                            }
                         )
                         val pagePainterState by pagePainter.state.collectAsState()
                         Box(
@@ -408,7 +421,7 @@ fun PlayBarSwipeActions(
                     Text(
                         text = currentTitle,
                         style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -416,7 +429,7 @@ fun PlayBarSwipeActions(
                         Text(
                             text = currentArtist,
                             style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.sp),
-                            color = Color.White.copy(alpha = 0.7f),
+                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -425,7 +438,7 @@ fun PlayBarSwipeActions(
             }
         }
 
-        // Fixed minimized controls (Play/Pause, SkipNext)
+        // Fixed minimized controls (Play/Pause, SkipNext + Favorite/Shuffle/Previous on wide screens)
         PlayBarActionsMinimized(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -433,7 +446,13 @@ fun PlayBarSwipeActions(
             currentFractionProvider = currentFractionProvider,
             status = playbackState.status,
             onPlayPause = { if (playbackState.status == com.rld.justlisten.media.PlaybackStatus.PLAYING) musicPlayer.pause() else musicPlayer.play() },
-            onSkipNextPressed = onSkipNextPressed
+            onSkipNextPressed = onSkipNextPressed,
+            isWideScreen = screenWidth >= 540f,
+            isFavorite = currentMedia?.isFavorite == true,
+            isShuffleEnabled = playbackState.isShuffleModeEnabled,
+            onToggleFavorite = onToggleFavorite,
+            onSkipPreviousPressed = onSkipPreviousPressed,
+            onToggleShuffle = { musicPlayer.setShuffleModeEnabled(!playbackState.isShuffleModeEnabled) },
         )
     }
 }
@@ -484,7 +503,7 @@ fun MinibarTrackRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -492,7 +511,7 @@ fun MinibarTrackRow(
                 Text(
                     text = artist,
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.sp),
-                    color = Color.White.copy(alpha = 0.7f),
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

@@ -7,6 +7,8 @@ import com.rld.justlisten.datalayer.repositories.FavoritesRepository
 import com.rld.justlisten.datalayer.repositories.AuthRepository
 import com.rld.justlisten.datalayer.repositories.SessionState
 import com.rld.justlisten.viewmodel.BaseScreenViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +28,9 @@ class FeedViewModel(
 
     private val _feedState = MutableStateFlow(FeedState())
     val feedState: StateFlow<FeedState> = _feedState.asStateFlow()
+
+    private var activeFeedJob: Job? = null
+    private var loadMoreJob: Job? = null
 
     init {
         // Observe auth state to fetch or clear the feed
@@ -117,7 +122,9 @@ class FeedViewModel(
     }
 
     fun fetchFeed(userId: String) {
-        viewModelScope.launch {
+        activeFeedJob?.cancel()
+        loadMoreJob?.cancel()
+        activeFeedJob = viewModelScope.launch {
             _feedState.update { it.copy(isLoading = true, lastItemReached = false, items = emptyList(), rawItems = emptyList()) }
             try {
                 val currentState = _feedState.value
@@ -139,6 +146,8 @@ class FeedViewModel(
                         lastItemReached = feedItems.size < 20
                     ) 
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _feedState.update { it.copy(isLoading = false, isRefreshing = false) }
             }
@@ -146,7 +155,9 @@ class FeedViewModel(
     }
 
     fun fetchTrending(category: TracksCategory, timeRange: TimeRange) {
-        viewModelScope.launch {
+        activeFeedJob?.cancel()
+        loadMoreJob?.cancel()
+        activeFeedJob = viewModelScope.launch {
             _feedState.update { it.copy(isLoading = true, lastItemReached = false, items = emptyList(), rawItems = emptyList()) }
             try {
                 val genre = if (category == TracksCategory.ALL) "" else category.value
@@ -168,6 +179,8 @@ class FeedViewModel(
                         lastItemReached = true
                     ) 
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _feedState.update { it.copy(isLoading = false, isRefreshing = false) }
             }
@@ -235,7 +248,7 @@ class FeedViewModel(
 
     fun loadMore() {
         val currentState = _feedState.value
-        if (currentState.isLoading || currentState.lastItemReached) {
+        if (loadMoreJob?.isActive == true || currentState.isLoading || currentState.lastItemReached) {
             return
         }
         if (currentState.selectedTab == FeedTab.TRENDING) {
@@ -246,7 +259,7 @@ class FeedViewModel(
             return
         }
         val userId = session.userProfile.userId ?: ""
-        viewModelScope.launch {
+        loadMoreJob = viewModelScope.launch {
             _feedState.update { it.copy(isLoading = true) }
             try {
                 val currentOffset = currentState.rawItems.size
@@ -269,6 +282,8 @@ class FeedViewModel(
                         lastItemReached = newItems.size < limit
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _feedState.update { it.copy(isLoading = false) }
             }

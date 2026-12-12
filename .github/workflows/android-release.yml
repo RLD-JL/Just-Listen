@@ -34,16 +34,20 @@ jobs:
         with:
           persist-credentials: true # Crucial to allow pushing commits back to the repo
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: 'zulu'
-          java-version: '17'
+          java-version: '21'
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v3
-        with:
-          gradle-home-cache-cleanup: false
+        uses: gradle/actions/setup-gradle@v4
+
+      # Verify unit tests and lint before bumping version or building release artifacts
+      - name: Verify Tests & Lint
+        env:
+          AUDIUS_API_KEY: ""
+        run: ./gradlew :shared:testAndroidHostTest :androidApp:lintDebug --no-daemon
 
       # Always run this step to determine current/new version name and set outputs
       - name: Resolve Version Name
@@ -73,7 +77,6 @@ jobs:
       - name: Build FOSS Release APK & AAB
         env:
           AUDIUS_API_KEY: ${{ secrets.AUDIUS_API_KEY }}
-          AUDIUS_BEARER_TOKEN: ${{ secrets.AUDIUS_BEARER_TOKEN }}
           RELEASE_KEYSTORE_PATH: ../release/release.keystore # Path relative to androidApp folder
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
@@ -84,15 +87,10 @@ jobs:
           cp androidApp/build/outputs/apk/release/*.apk release-artifacts/justlisten-foss-release.apk
           cp androidApp/build/outputs/bundle/release/*.aab release-artifacts/justlisten-foss-release.aab
 
-      # Clean build directory to reset state and build configuration
-      - name: Clean Build Outputs
-        run: ./gradlew clean
-
       # Build the Google Play Store AAB (with donation screen/toggle hidden)
       - name: Build Play Store Release AAB
         env:
           AUDIUS_API_KEY: ${{ secrets.AUDIUS_API_KEY }}
-          AUDIUS_BEARER_TOKEN: ${{ secrets.AUDIUS_BEARER_TOKEN }}
           RELEASE_KEYSTORE_PATH: ../release/release.keystore # Path relative to androidApp folder
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
@@ -101,6 +99,11 @@ jobs:
           ./gradlew :androidApp:bundleRelease -PplaystoreBuild=true
           mkdir -p release-artifacts
           cp androidApp/build/outputs/bundle/release/*.aab release-artifacts/justlisten-playstore-release.aab
+
+      # Always remove decoded keystore from runner disk after builds complete
+      - name: Clean Up Keystore
+        if: always()
+        run: rm -f release/release.keystore
 
       # Upload the compiled artifacts to GitHub Actions run details
       - name: Upload Release Artifacts

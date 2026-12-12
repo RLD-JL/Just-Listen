@@ -9,7 +9,8 @@ import kotlinx.coroutines.flow.collectLatest
 class PlayHistoryTracker(
     private val libraryRepository: LibraryRepository,
     private val musicPlayer: MusicPlayer,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
     private var job: Job? = null
 
@@ -42,7 +43,7 @@ class PlayHistoryTracker(
                         
                         // Automatically upsert the new song into Library recents to guarantee metadata exists for JOIN queries
                         if (media != null) {
-                            scope.launch(Dispatchers.IO) {
+                            scope.launch(ioDispatcher) {
                                 libraryRepository.saveSongToRecent(
                                     id = media.id,
                                     title = media.title,
@@ -124,7 +125,7 @@ class PlayHistoryTracker(
 
     private fun savePlaySession(songId: String, completed: Boolean) {
         val timestamp = clockNowSeconds()
-        scope.launch(Dispatchers.IO) {
+        scope.launch(ioDispatcher) {
             libraryRepository.insertPlayLog(
                 songId = songId,
                 timestamp = timestamp,
@@ -138,7 +139,7 @@ class PlayHistoryTracker(
         val durationSec = playTimeMs / 1000L
         if (durationSec > 0) {
             val timestamp = clockNowSeconds()
-            scope.launch(Dispatchers.IO) {
+            scope.launch(ioDispatcher) {
                 libraryRepository.insertPlayLog(
                     songId = songId,
                     timestamp = timestamp,

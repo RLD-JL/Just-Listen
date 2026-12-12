@@ -6,9 +6,11 @@ import com.rld.justlisten.datalayer.models.CreateCommentRequestBody
 import com.rld.justlisten.datalayer.models.ReactCommentRequestBody
 import com.rld.justlisten.datalayer.utils.AudiusHashId
 import com.rld.justlisten.datalayer.webservices.apis.writecalls.FavoriteResponse
+import io.ktor.http.encodeURLParameter
+import io.ktor.http.encodeURLPathPart
 
 suspend fun ApiClient.getTrackComments(trackId: String, limit: Int = 30, offset: Int = 0): TrackCommentsResponse? {
-    return getResponse("/tracks/$trackId/comments?limit=$limit&offset=$offset&sort_method=newest")
+    return getResponse("/tracks/${trackId.encodeURLPathPart()}/comments?limit=$limit&offset=$offset&sort_method=newest")
 }
 
 suspend fun ApiClient.postComment(
@@ -31,7 +33,7 @@ suspend fun ApiClient.postComment(
         parentId = parentCommentId,
         trackTimestampS = trackTimestampS
     )
-    return postResponse("/comments?user_id=$userId", requestBody)
+    return postResponse("/comments?user_id=${userId.encodeURLParameter()}", requestBody)
 }
 
 suspend fun ApiClient.reactToComment(
@@ -40,7 +42,7 @@ suspend fun ApiClient.reactToComment(
     trackId: String,
     react: Boolean
 ): FavoriteResponse? {
-    val path = "/comments/$commentId/react?user_id=$userId"
+    val path = "/comments/${commentId.encodeURLPathPart()}/react?user_id=${userId.encodeURLParameter()}"
     val entityId = requireNotNull(AudiusHashId.decode(trackId)) {
         "Invalid Audius track ID"
     }
@@ -59,5 +61,5 @@ suspend fun ApiClient.deleteComment(
     userId: String,
     commentId: String,
 ): FavoriteResponse? {
-    return deleteResponse("/comments/$commentId?user_id=$userId")
+    return deleteResponse("/comments/${commentId.encodeURLPathPart()}?user_id=${userId.encodeURLParameter()}")
 }

@@ -36,3 +36,7 @@ local.properties
 # Fastlane configurations
 iosApp/fastlane/Appfile
 iosApp/fastlane/Fastfile
+
+# Xcode user workspace state
+*.xcuserstate
+xcuserdata/

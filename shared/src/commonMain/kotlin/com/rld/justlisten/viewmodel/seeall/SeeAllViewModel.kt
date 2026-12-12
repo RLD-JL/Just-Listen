@@ -10,6 +10,8 @@ import com.rld.justlisten.viewmodel.screens.playlist.PlaylistItem
 import com.rld.justlisten.viewmodel.screens.search.TrackItem
 import com.rld.justlisten.viewmodel.screens.playlist.TimeRange
 import com.rld.justlisten.viewmodel.screens.playlist.TracksCategory
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +25,8 @@ class SeeAllViewModel(
 
     private val _seeAllState = MutableStateFlow(SeeAllState(isLoading = true))
     val seeAllState: StateFlow<SeeAllState> = _seeAllState.asStateFlow()
+
+    private var fetchJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -43,10 +47,11 @@ class SeeAllViewModel(
     }
 
     fun load(args: Route.SeeAll) {
-        val timeRange = try { TimeRange.valueOf(args.selectedTimeRange) } catch(e: Exception) { TimeRange.WEEK }
+        val timeRange = try { TimeRange.valueOf(args.selectedTimeRange) } catch (_: Exception) { TimeRange.WEEK }
         if (_seeAllState.value.title == args.categoryName && _seeAllState.value.items.isNotEmpty()) {
             return
         }
+        fetchJob?.cancel()
         _seeAllState.update {
             it.copy(
                 isLoading = true,
@@ -62,34 +67,41 @@ class SeeAllViewModel(
     }
 
     fun fetchItems(offset: Int) {
+        fetchJob?.cancel()
         _seeAllState.update { it.copy(isLoading = true) }
         val currentState = _seeAllState.value
-        viewModelScope.launch {
-            val limit = offset
-            val playListEnum = PlayListEnum.valueOf(currentState.playlistEnum)
-            val items = playlistRepository.getPlaylist(
-                index = limit,
-                playListEnum = playListEnum,
-                queryPlaylist = currentState.queryPlaylist
-            )
-            
-            val favoriteList = favoritesRepository.getFavoritePlaylist()
-            val favoriteIds = favoriteList.map { it.id }.toSet()
-            val mappedItems = items.map { item ->
-                item.copy(isFavorite = favoriteIds.contains(item.id))
-            }
-
-            _seeAllState.update { state ->
-                if (mappedItems.size == state.items.size && state.items.isNotEmpty()) {
-                    state.copy(isLoading = false, isHeaderLoading = false, lastItemReached = true)
-                } else {
-                    state.copy(
-                        isLoading = false,
-                        isHeaderLoading = false,
-                        items = mappedItems,
-                        lastItemReached = mappedItems.size < limit
-                    )
+        fetchJob = viewModelScope.launch {
+            try {
+                val limit = offset
+                val playListEnum = PlayListEnum.valueOf(currentState.playlistEnum)
+                val items = playlistRepository.getPlaylist(
+                    index = limit,
+                    playListEnum = playListEnum,
+                    queryPlaylist = currentState.queryPlaylist
+                )
+                
+                val favoriteList = favoritesRepository.getFavoritePlaylist()
+                val favoriteIds = favoriteList.map { it.id }.toSet()
+                val mappedItems = items.map { item ->
+                    item.copy(isFavorite = favoriteIds.contains(item.id))
                 }
+
+                _seeAllState.update { state ->
+                    if (mappedItems.size == state.items.size && state.items.isNotEmpty()) {
+                        state.copy(isLoading = false, isHeaderLoading = false, lastItemReached = true)
+                    } else {
+                        state.copy(
+                            isLoading = false,
+                            isHeaderLoading = false,
+                            items = mappedItems,
+                            lastItemReached = mappedItems.size < limit
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _seeAllState.update { it.copy(isLoading = false, isHeaderLoading = false) }
             }
         }
     }

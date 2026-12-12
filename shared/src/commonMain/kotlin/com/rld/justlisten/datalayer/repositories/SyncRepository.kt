@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import co.touchlab.kermit.Logger
 import com.rld.justlisten.util.SecureStorage
@@ -46,8 +47,14 @@ interface SyncRepository {
     fun enqueuePlaylistDetailsUpdateTask(playlistId: String, name: String, description: String?)
     fun triggerSync()
     fun clearQueue()
+    fun clearQueue(userId: String?) { clearQueue() }
     suspend fun runPendingSync(): Boolean
     suspend fun performInboundSync(userId: String)
+
+    companion object {
+        const val MAX_RETRY_COUNT = 5
+        const val LOCAL_PLAYLIST_TARGET_PREFIX = "LOCAL_NAME:"
+    }
 }
 
 @Serializable
@@ -84,12 +91,21 @@ class SyncRepositoryImpl(
     private val mutex = kotlinx.coroutines.sync.Mutex()
     private val syncRequests = Channel<Unit>(Channel.CONFLATED)
     private var retryJob: Job? = null
+    private var lastActiveUserId: String? = null
+    private var queueGeneration: Long = 0L
+
+    private sealed interface TaskOutcome {
+        data object Success : TaskOutcome
+        data class TransientFailure(val errorMessage: String) : TaskOutcome
+        data class PermanentFailure(val errorMessage: String) : TaskOutcome
+    }
 
     init {
         val knownActiveUser = localDb.favoriteSyncQueries
             .getActiveFavoriteSyncUser()
             .executeAsOneOrNull()
             ?.activeUserId
+        lastActiveUserId = activeUserId() ?: knownActiveUser
         if (knownActiveUser == null) {
             activeUserId()?.let { userId ->
                 localDb.favoriteSyncQueries.setActiveFavoriteSyncUser(userId)
@@ -111,9 +127,11 @@ class SyncRepositoryImpl(
         if (userId.isBlank()) return
         authSessionLock.withLock {
             if (activeUserId() != userId) return@withLock
+            lastActiveUserId = userId
             localDb.transaction {
                 localDb.syncQueueQueries.deleteFavoriteTasksByTarget(userId, trackId)
                 insertFavoriteTask(userId, trackId, isFavorite)
+                queueGeneration++
                 afterCommit {
                     triggerSync()
                     retryScheduler.scheduleRetry(0L)
@@ -122,86 +140,161 @@ class SyncRepositoryImpl(
         }
     }
 
-
     override fun enqueuePlaylistCreateTask(name: String, description: String?, isPrivate: Boolean) {
-        val userId = activeUserId() ?: return
-        val payloadJson = Json.encodeToString(
-            PlaylistTaskPayload.serializer(),
-            PlaylistTaskPayload(name, description, isPrivate)
-        )
-        localDb.syncQueueQueries.insertTask(
-            actionType = "PLAYLIST_CREATE",
-            targetId = "NEW",
-            userId = userId,
-            payload = payloadJson,
-            errorMessage = null,
-            retryCount = 0
-        )
-        triggerSync()
-        retryScheduler.scheduleRetry(0L)
+        authSessionLock.withLock {
+            val userId = activeUserId() ?: return@withLock
+            lastActiveUserId = userId
+            val payloadJson = Json.encodeToString(
+                PlaylistTaskPayload.serializer(),
+                PlaylistTaskPayload(name, description, isPrivate)
+            )
+            localDb.transaction {
+                localDb.syncQueueQueries.insertTask(
+                    actionType = "PLAYLIST_CREATE",
+                    targetId = "${SyncRepository.LOCAL_PLAYLIST_TARGET_PREFIX}$name",
+                    userId = userId,
+                    payload = payloadJson,
+                    errorMessage = null,
+                    retryCount = 0
+                )
+                queueGeneration++
+                afterCommit {
+                    triggerSync()
+                    retryScheduler.scheduleRetry(0L)
+                }
+            }
+        }
     }
 
     override fun enqueuePlaylistUpdateTask(playlistId: String, songs: List<String>) {
-        val userId = activeUserId() ?: return
-        val payloadJson = Json.encodeToString(
-            PlaylistUpdateTaskPayload.serializer(),
-            PlaylistUpdateTaskPayload(songs)
-        )
-        localDb.syncQueueQueries.insertTask(
-            actionType = "PLAYLIST_UPDATE",
-            targetId = playlistId,
-            userId = userId,
-            payload = payloadJson,
-            errorMessage = null,
-            retryCount = 0
-        )
-        triggerSync()
-        retryScheduler.scheduleRetry(0L)
+        if (playlistId.isBlank()) return
+        authSessionLock.withLock {
+            val userId = activeUserId() ?: return@withLock
+            lastActiveUserId = userId
+            val payloadJson = Json.encodeToString(
+                PlaylistUpdateTaskPayload.serializer(),
+                PlaylistUpdateTaskPayload(songs)
+            )
+            localDb.transaction {
+                localDb.syncQueueQueries.insertTask(
+                    actionType = "PLAYLIST_UPDATE",
+                    targetId = playlistId,
+                    userId = userId,
+                    payload = payloadJson,
+                    errorMessage = null,
+                    retryCount = 0
+                )
+                queueGeneration++
+                afterCommit {
+                    triggerSync()
+                    retryScheduler.scheduleRetry(0L)
+                }
+            }
+        }
     }
 
     override fun enqueuePlaylistDeleteTask(playlistId: String) {
-        val userId = activeUserId() ?: return
-        localDb.syncQueueQueries.insertTask(
-            actionType = "PLAYLIST_DELETE",
-            targetId = playlistId,
-            userId = userId,
-            payload = null,
-            errorMessage = null,
-            retryCount = 0
-        )
-        triggerSync()
-        retryScheduler.scheduleRetry(0L)
+        if (playlistId.isBlank()) return
+        authSessionLock.withLock {
+            val userId = activeUserId() ?: return@withLock
+            lastActiveUserId = userId
+            localDb.transaction {
+                if (playlistId.startsWith(SyncRepository.LOCAL_PLAYLIST_TARGET_PREFIX)) {
+                    val localName = playlistId.removePrefix(SyncRepository.LOCAL_PLAYLIST_TARGET_PREFIX)
+                    val pendingTasks = localDb.syncQueueQueries.getPendingTasks(userId).executeAsList()
+                    val matchingCreates = pendingTasks.filter { task ->
+                        task.actionType == "PLAYLIST_CREATE" && (
+                            task.targetId == playlistId ||
+                                runCatching {
+                                    Json.decodeFromString(
+                                        PlaylistTaskPayload.serializer(),
+                                        task.payload.orEmpty()
+                                    ).name == localName
+                                }.getOrDefault(false)
+                            )
+                    }
+                    if (matchingCreates.isNotEmpty()) {
+                        // Playlist was created and deleted while offline before sync ran;
+                        // cancel all pending tasks for this unsynced playlist.
+                        matchingCreates.forEach { localDb.syncQueueQueries.deleteTask(it.id) }
+                        pendingTasks
+                            .filter { it.targetId == playlistId }
+                            .forEach { localDb.syncQueueQueries.deleteTask(it.id) }
+                        queueGeneration++
+                        return@transaction
+                    }
+                }
+                localDb.syncQueueQueries.insertTask(
+                    actionType = "PLAYLIST_DELETE",
+                    targetId = playlistId,
+                    userId = userId,
+                    payload = null,
+                    errorMessage = null,
+                    retryCount = 0
+                )
+                queueGeneration++
+                afterCommit {
+                    triggerSync()
+                    retryScheduler.scheduleRetry(0L)
+                }
+            }
+        }
     }
 
     override fun enqueuePlaylistDetailsUpdateTask(playlistId: String, name: String, description: String?) {
-        val userId = activeUserId() ?: return
-        val payloadJson = Json.encodeToString(
-            PlaylistDetailsUpdatePayload.serializer(),
-            PlaylistDetailsUpdatePayload(name, description)
-        )
-        localDb.syncQueueQueries.insertTask(
-            actionType = "PLAYLIST_DETAILS_UPDATE",
-            targetId = playlistId,
-            userId = userId,
-            payload = payloadJson,
-            errorMessage = null,
-            retryCount = 0
-        )
-        triggerSync()
-        retryScheduler.scheduleRetry(0L)
+        if (playlistId.isBlank()) return
+        authSessionLock.withLock {
+            val userId = activeUserId() ?: return@withLock
+            lastActiveUserId = userId
+            val payloadJson = Json.encodeToString(
+                PlaylistDetailsUpdatePayload.serializer(),
+                PlaylistDetailsUpdatePayload(name, description)
+            )
+            localDb.transaction {
+                localDb.syncQueueQueries.insertTask(
+                    actionType = "PLAYLIST_DETAILS_UPDATE",
+                    targetId = playlistId,
+                    userId = userId,
+                    payload = payloadJson,
+                    errorMessage = null,
+                    retryCount = 0
+                )
+                queueGeneration++
+                afterCommit {
+                    triggerSync()
+                    retryScheduler.scheduleRetry(0L)
+                }
+            }
+        }
     }
-
 
     override fun triggerSync() {
         syncRequests.trySend(Unit)
     }
 
     override fun clearQueue() {
-        retryJob?.cancel()
-        retryJob = null
-        retryScheduler.cancelRetry()
-        localDb.syncQueueQueries.deleteAllTasks()
-        _syncState.value = SyncState.Synced
+        val targetUserId = authSessionLock.withLock {
+            activeUserId()
+                ?: lastActiveUserId
+                ?: localDb.favoriteSyncQueries
+                    .getActiveFavoriteSyncUser()
+                    .executeAsOneOrNull()
+                    ?.activeUserId
+        }
+        clearQueue(targetUserId)
+    }
+
+    override fun clearQueue(userId: String?) {
+        authSessionLock.withLock {
+            retryJob?.cancel()
+            retryJob = null
+            retryScheduler.cancelRetry()
+            if (!userId.isNullOrBlank()) {
+                localDb.syncQueueQueries.deleteByUserId(userId)
+                queueGeneration++
+            }
+            _syncState.value = SyncState.Synced
+        }
     }
 
     override suspend fun runPendingSync(): Boolean =
@@ -209,6 +302,7 @@ class SyncRepositoryImpl(
 
     private suspend fun drainPendingSync(manageDurableRetry: Boolean): Boolean = mutex.withLock {
         val userId = activeUserId() ?: return@withLock true
+        authSessionLock.withLock { lastActiveUserId = userId }
         val session = SyncSession.capture(secureStorage, userId)
         withContext(session) { processQueue(userId, manageDurableRetry) }
     }
@@ -228,9 +322,26 @@ class SyncRepositoryImpl(
         }
     }
 
+    private fun resolvePlaylistTargetId(
+        targetId: String,
+        resolvedLocalPlaylists: Map<String, String>,
+    ): String? {
+        if (!targetId.startsWith(SyncRepository.LOCAL_PLAYLIST_TARGET_PREFIX)) return targetId
+        val localName = targetId.removePrefix(SyncRepository.LOCAL_PLAYLIST_TARGET_PREFIX)
+        resolvedLocalPlaylists[localName]?.let { return it }
+        return localDb.addPlaylistQueries.getPlaylistByName(localName).executeAsOneOrNull()
+            ?.playlistId?.takeIf { it.isNotBlank() }
+    }
+
     private suspend fun processQueue(userId: String, manageDurableRetry: Boolean): Boolean {
+        val resolvedLocalPlaylists = mutableMapOf<String, String>()
+        val session = currentCoroutineContext()[SyncSession]!!
+
         while (true) {
-            val pendingTasks = localDb.syncQueueQueries.getPendingTasks(userId).executeAsList()
+            val (batchGeneration, pendingTasks) = authSessionLock.withLock {
+                session.requireActive(secureStorage)
+                queueGeneration to localDb.syncQueueQueries.getPendingTasks(userId).executeAsList()
+            }
             if (pendingTasks.isEmpty()) {
                 retryJob?.cancel()
                 retryJob = null
@@ -241,44 +352,135 @@ class SyncRepositoryImpl(
                 return true
             }
 
-            _syncState.value = SyncState.Syncing(pendingTasks.size)
+            var needsBatchRefresh = false
+            for (index in pendingTasks.indices) {
+                val task = pendingTasks[index]
+                val remainingCount = pendingTasks.size - index
+                _syncState.value = SyncState.Syncing(remainingCount)
 
-            val task = pendingTasks.first()
+                // Stay within rate limits by introducing a 200ms delay between actions
+                delay(200L)
 
-            // Stay within rate limits by introducing a 200ms delay between actions
-            delay(200L)
-            val session = currentCoroutineContext()[SyncSession]!!
-            authSessionLock.withLock { session.requireActive(secureStorage) }
+                val mutatedConcurrently = authSessionLock.withLock {
+                    session.requireActive(secureStorage)
+                    queueGeneration != batchGeneration
+                }
+                if (mutatedConcurrently) {
+                    needsBatchRefresh = true
+                    break
+                }
 
-            val success = try {
-                when (task.actionType) {
-                    "FAVORITE" -> {
-                        val response = apiClient.favoriteTrack(task.targetId)
-                        val isConflict = response?.error != null && (
-                            response.error.contains("already favorited", ignoreCase = true) ||
+                val outcome = executeTask(task, session, resolvedLocalPlaylists)
+
+                val shouldContinue = authSessionLock.withLock {
+                    session.requireActive(secureStorage)
+                    when (outcome) {
+                        is TaskOutcome.Success -> {
+                            if (task.actionType == "FAVORITE" || task.actionType == "UNFAVORITE") {
+                                updateBaselineAfterSuccessfulMutation(
+                                    userId = userId,
+                                    trackId = task.targetId,
+                                    isFavorite = task.actionType == "FAVORITE",
+                                )
+                            }
+                            localDb.syncQueueQueries.deleteTask(task.id)
+                            true
+                        }
+                        is TaskOutcome.PermanentFailure -> {
+                            Logger.w {
+                                "SyncRepository: Dead-lettering permanent failure for task ${task.id} " +
+                                    "(${task.actionType} ${task.targetId}): ${outcome.errorMessage}"
+                            }
+                            localDb.syncQueueQueries.markDeadLetter(
+                                lastError = outcome.errorMessage,
+                                id = task.id,
+                            )
+                            true
+                        }
+                        is TaskOutcome.TransientFailure -> {
+                            val nextRetryCount = task.retryCount + 1
+                            localDb.syncQueueQueries.incrementRetryCount(
+                                lastError = outcome.errorMessage,
+                                id = task.id,
+                            )
+                            if (nextRetryCount >= SyncRepository.MAX_RETRY_COUNT) {
+                                val deadLetterMsg =
+                                    "Max retries (${SyncRepository.MAX_RETRY_COUNT}) exceeded: ${outcome.errorMessage}"
+                                Logger.w {
+                                    "SyncRepository: Dead-lettering task ${task.id} " +
+                                        "(${task.actionType} ${task.targetId}): $deadLetterMsg"
+                                }
+                                localDb.syncQueueQueries.markDeadLetter(
+                                    lastError = deadLetterMsg,
+                                    id = task.id,
+                                )
+                                true
+                            } else {
+                                _syncState.value = SyncState.SyncFailed(outcome.errorMessage)
+                                scheduleRetry(nextRetryCount, manageDurableRetry)
+                                false
+                            }
+                        }
+                    }
+                }
+                if (!shouldContinue) return false
+            }
+
+            if (!needsBatchRefresh) {
+                // Loop back to verify no newly enqueued tasks arrived while draining this batch.
+                continue
+            }
+        }
+    }
+
+    private suspend fun executeTask(
+        task: com.rld.justlisten.database.sync.SyncQueue,
+        session: SyncSession,
+        resolvedLocalPlaylists: MutableMap<String, String>,
+    ): TaskOutcome {
+        return try {
+            when (task.actionType) {
+                "FAVORITE" -> {
+                    val response = apiClient.favoriteTrack(task.targetId)
+                    val isConflict = response?.error != null && (
+                        response.error.contains("already favorited", ignoreCase = true) ||
                             response.error.contains("already exists", ignoreCase = true)
                         )
-                        isConflict || (response != null && response.error == null)
+                    if (isConflict || (response != null && response.error == null)) {
+                        TaskOutcome.Success
+                    } else {
+                        TaskOutcome.TransientFailure(
+                            "Sync failed at task: ${task.actionType} for id ${task.targetId}"
+                        )
                     }
-                    "UNFAVORITE" -> {
-                        val response = apiClient.unfavoriteTrack(task.targetId)
-                        val isConflict = response?.error != null && (
-                            response.error.contains("not favorited", ignoreCase = true) ||
+                }
+                "UNFAVORITE" -> {
+                    val response = apiClient.unfavoriteTrack(task.targetId)
+                    val isConflict = response?.error != null && (
+                        response.error.contains("not favorited", ignoreCase = true) ||
                             response.error.contains("does not exist", ignoreCase = true)
                         )
-                        isConflict || (response != null && response.error == null)
+                    if (isConflict || (response != null && response.error == null)) {
+                        TaskOutcome.Success
+                    } else {
+                        TaskOutcome.TransientFailure(
+                            "Sync failed at task: ${task.actionType} for id ${task.targetId}"
+                        )
                     }
-                    "PLAYLIST_CREATE" -> {
-                        val payload = Json.decodeFromString(
-                            PlaylistTaskPayload.serializer(),
-                            task.payload ?: ""
-                        )
-                        val response = apiClient.createPlaylist(
-                            name = payload.name,
-                            description = payload.description,
-                            isPrivate = payload.isPrivate
-                        )
-                        if (response?.playlistId != null) {
+                }
+                "PLAYLIST_CREATE" -> {
+                    val payload = Json.decodeFromString(
+                        PlaylistTaskPayload.serializer(),
+                        task.payload ?: ""
+                    )
+                    val response = apiClient.createPlaylist(
+                        name = payload.name,
+                        description = payload.description,
+                        isPrivate = payload.isPrivate
+                    )
+                    if (response != null && response.error == null) {
+                        if (response.playlistId != null) {
+                            resolvedLocalPlaylists[payload.name] = response.playlistId
                             authSessionLock.withLock {
                                 session.requireActive(secureStorage)
                                 localDb.addPlaylistQueries.updatePlaylistId(
@@ -287,74 +489,104 @@ class SyncRepositoryImpl(
                                 )
                             }
                         }
-                        response != null && response.error == null
+                        TaskOutcome.Success
+                    } else {
+                        TaskOutcome.TransientFailure(
+                            "Sync failed at task: ${task.actionType} for id ${task.targetId}"
+                        )
                     }
-                    "PLAYLIST_UPDATE" -> {
-                        val payload = Json.decodeFromString(
-                            PlaylistUpdateTaskPayload.serializer(),
-                            task.payload ?: ""
-                        )
-                        val response = apiClient.updatePlaylistSongs(
-                            playlistId = task.targetId,
-                            songList = payload.songs
-                        )
-                        response != null && response.error == null
-                    }
-                    "PLAYLIST_DELETE" -> {
-                        val response = apiClient.deletePlaylist(
-                            playlistId = task.targetId
-                        )
-                        response != null && response.error == null
-                    }
-                    "PLAYLIST_DETAILS_UPDATE" -> {
-                        val payload = Json.decodeFromString(
-                            PlaylistDetailsUpdatePayload.serializer(),
-                            task.payload ?: ""
-                        )
-                        val response = apiClient.updatePlaylistDetails(
-                            playlistId = task.targetId,
-                            name = payload.name,
-                            description = payload.description
-                        )
-                        response != null && response.error == null
-                    }
-                    else -> true
                 }
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                when {
-                    task.actionType == "FAVORITE" && e is ApiRequestException && e.statusCode == 409 -> true
-                    task.actionType == "UNFAVORITE" && e is ApiRequestException &&
-                        (e.statusCode == 404 || e.statusCode == 409) -> true
-                    else -> false
-                }
-            }
-
-            val shouldContinue = authSessionLock.withLock {
-                session.requireActive(secureStorage)
-                if (success) {
-                    if (task.actionType == "FAVORITE" || task.actionType == "UNFAVORITE") {
-                        updateBaselineAfterSuccessfulMutation(
-                            userId = userId,
-                            trackId = task.targetId,
-                            isFavorite = task.actionType == "FAVORITE",
+                "PLAYLIST_UPDATE" -> {
+                    val resolvedId = resolvePlaylistTargetId(task.targetId, resolvedLocalPlaylists)
+                        ?: return TaskOutcome.PermanentFailure(
+                            "Could not resolve remote playlist ID for ${task.targetId}"
                         )
-                    }
-                    localDb.syncQueueQueries.deleteTask(task.id)
-                } else {
-                    val errMsg = "Sync failed at task: ${task.actionType} for id ${task.targetId}"
-                    localDb.syncQueueQueries.updateTaskError(
-                        errorMessage = errMsg,
-                        retryCount = task.retryCount + 1,
-                        id = task.id
+                    val payload = Json.decodeFromString(
+                        PlaylistUpdateTaskPayload.serializer(),
+                        task.payload ?: ""
                     )
-                    _syncState.value = SyncState.SyncFailed(errMsg)
-                    scheduleRetry(task.retryCount + 1, manageDurableRetry)
-                    return@withLock false
+                    val response = apiClient.updatePlaylistSongs(
+                        playlistId = resolvedId,
+                        songList = payload.songs
+                    )
+                    if (response != null && response.error == null) {
+                        TaskOutcome.Success
+                    } else {
+                        TaskOutcome.TransientFailure(
+                            "Sync failed at task: ${task.actionType} for id $resolvedId"
+                        )
+                    }
                 }
-                true
+                "PLAYLIST_DELETE" -> {
+                    val resolvedId = resolvePlaylistTargetId(task.targetId, resolvedLocalPlaylists)
+                        ?: return TaskOutcome.Success
+                    val response = apiClient.deletePlaylist(playlistId = resolvedId)
+                    if (response != null && response.error == null) {
+                        TaskOutcome.Success
+                    } else {
+                        TaskOutcome.TransientFailure(
+                            "Sync failed at task: ${task.actionType} for id $resolvedId"
+                        )
+                    }
+                }
+                "PLAYLIST_DETAILS_UPDATE" -> {
+                    val resolvedId = resolvePlaylistTargetId(task.targetId, resolvedLocalPlaylists)
+                        ?: return TaskOutcome.PermanentFailure(
+                            "Could not resolve remote playlist ID for ${task.targetId}"
+                        )
+                    val payload = Json.decodeFromString(
+                        PlaylistDetailsUpdatePayload.serializer(),
+                        task.payload ?: ""
+                    )
+                    val response = apiClient.updatePlaylistDetails(
+                        playlistId = resolvedId,
+                        name = payload.name,
+                        description = payload.description
+                    )
+                    if (response != null && response.error == null) {
+                        if (task.targetId.startsWith(SyncRepository.LOCAL_PLAYLIST_TARGET_PREFIX)) {
+                            resolvedLocalPlaylists[payload.name] = resolvedId
+                            authSessionLock.withLock {
+                                session.requireActive(secureStorage)
+                                localDb.addPlaylistQueries.updatePlaylistId(
+                                    playlistId = resolvedId,
+                                    playlistName = payload.name,
+                                )
+                            }
+                        }
+                        TaskOutcome.Success
+                    } else {
+                        TaskOutcome.TransientFailure(
+                            "Sync failed at task: ${task.actionType} for id $resolvedId"
+                        )
+                    }
+                }
+                else -> TaskOutcome.Success
             }
-            if (!shouldContinue) return false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SerializationException) {
+            TaskOutcome.PermanentFailure("Corrupt sync task payload: ${e.message}")
+        } catch (e: IllegalArgumentException) {
+            TaskOutcome.PermanentFailure("Invalid sync task payload: ${e.message}")
+        } catch (e: ApiRequestException) {
+            when {
+                task.actionType == "FAVORITE" && e.statusCode == 409 -> TaskOutcome.Success
+                task.actionType == "UNFAVORITE" && (e.statusCode == 404 || e.statusCode == 409) ->
+                    TaskOutcome.Success
+                task.actionType == "PLAYLIST_DELETE" && e.statusCode == 404 -> TaskOutcome.Success
+                e.statusCode in 400..499 && e.statusCode !in RETRYABLE_4XX_STATUS_CODES ->
+                    TaskOutcome.PermanentFailure(
+                        "Permanent HTTP ${e.statusCode} for ${task.actionType} (${task.targetId}): ${e.message}"
+                    )
+                else -> TaskOutcome.TransientFailure(
+                    "HTTP ${e.statusCode} for ${task.actionType} (${task.targetId}): ${e.message}"
+                )
+            }
+        } catch (e: Exception) {
+            TaskOutcome.TransientFailure(
+                "Sync failed at task: ${task.actionType} for id ${task.targetId}: ${e.message ?: "unknown error"}"
+            )
         }
     }
 
@@ -529,8 +761,15 @@ class SyncRepositoryImpl(
             authSessionLock.withLock {
                 session.requireActive(secureStorage)
                 localDb.transaction {
+                    val existingTrackIds = tracks
+                        .map { it.id }
+                        .distinct()
+                        .chunked(SQLITE_BIND_CHUNK_SIZE)
+                        .flatMap { chunk -> localDb.getCustomPlaylistSongs(chunk) }
+                        .map { it.id }
+                        .toSet()
                     for (track in tracks) {
-                        if (localDb.libraryQueries.getSongWithId(track.id).executeAsOneOrNull() == null) {
+                        if (track.id !in existingTrackIds) {
                             localDb.saveSongToFavorites(
                                 id = track.id,
                                 title = track.title,
@@ -563,5 +802,10 @@ class SyncRepositoryImpl(
             errorMessage = null,
             retryCount = 0,
         )
+    }
+
+    private companion object {
+        const val SQLITE_BIND_CHUNK_SIZE = 500
+        val RETRYABLE_4XX_STATUS_CODES = setOf(401, 408, 429)
     }
 }

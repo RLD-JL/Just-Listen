@@ -1,5 +1,6 @@
 package com.rld.justlisten.viewmodel.settings
 
+import androidx.lifecycle.ViewModelStore
 import com.rld.justlisten.database.settingsscreen.SettingsInfo
 import com.rld.justlisten.datalayer.repositories.SettingsRepository
 import com.rld.justlisten.datalayer.webservices.ApiClient
@@ -13,11 +14,19 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsViewModelTest {
@@ -159,6 +168,33 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun cachedAuthenticatedSessionIsValidatedOnLaunchAndForeground() = runTest(testDispatcher) {
+        val cachedAuth = FakeAuthRepository().apply {
+            sessionState.value = com.rld.justlisten.datalayer.repositories.SessionState.Authenticated(
+                com.rld.justlisten.datalayer.webservices.apis.authcalls.MeResponse(
+                    userId = "user-id", name = "Listener", handle = "listener"))
+            refreshSessionHandler = { true }
+        }
+        val cachedViewModel = SettingsViewModel(fakeSettingsRepo, cachedAuth, fakeSyncRepo, apiClient)
+        runCurrent()
+        assertEquals(1, cachedAuth.refreshSessionCalls)
+        cachedViewModel.retrySessionRestoration()
+        runCurrent()
+        assertEquals(2, cachedAuth.refreshSessionCalls)
+        cachedAuth.refreshSessionHandler = {
+            sessionState.value = com.rld.justlisten.datalayer.repositories.SessionState.Guest
+            false
+        }
+        cachedViewModel.retrySessionRestoration()
+        runCurrent()
+        assertTrue(cachedViewModel.settingsState.value.sessionState is
+            com.rld.justlisten.datalayer.repositories.SessionState.Guest)
+        advanceTimeBy(31_001L)
+        runCurrent()
+        assertEquals(3, cachedAuth.refreshSessionCalls)
+    }
+
+    @Test
     fun testSessionRestorationRetriesUntilAuthenticated() = runTest(testDispatcher) {
         val restoringAuthRepository = FakeAuthRepository().apply {
             sessionState.value = com.rld.justlisten.datalayer.repositories.SessionState.Restoring
@@ -254,24 +290,84 @@ class SettingsViewModelTest {
                 com.rld.justlisten.datalayer.repositories.SessionState.Authenticated
         )
     }
+
+    @Test
+    fun testCrossfadeNormalizationAndWifiOnlyTogglesPersistAcrossReload() = runTest(testDispatcher) {
+        suspend fun awaitCondition(timeoutMs: Long = 2_000L, predicate: () -> Boolean) {
+            val deadline = TimeSource.Monotonic.markNow() + timeoutMs.milliseconds
+            while (!predicate()) {
+                testDispatcher.scheduler.runCurrent()
+                if (predicate() || deadline.hasPassedNow()) break
+                withContext(Dispatchers.Default) { delay(5) }
+            }
+            testDispatcher.scheduler.runCurrent()
+        }
+
+        awaitCondition { viewModel.settingsState.value.isSettingsLoaded }
+
+        viewModel.onCrossfadeToggled(true)
+        viewModel.onCrossfadeDurationChanged(8.0)
+        viewModel.onCrossfadeStyleChanged("Overlap")
+        viewModel.onVolumeNormalizationToggled(true)
+        viewModel.onWifiOnlyPreloadToggled(true)
+        viewModel.onWifiOnlyDownloadToggled(false)
+
+        awaitCondition {
+            val saved = fakeSettingsRepo.getSettingsInfo()
+            saved.isCrossfadeEnabled &&
+                saved.crossfadeDurationSeconds == 8L &&
+                saved.crossfadeStyle == "Overlap" &&
+                saved.isVolumeNormalizationEnabled &&
+                saved.wifiOnlyPreload &&
+                !saved.wifiOnlyDownload
+        }
+
+        val reloadStore = ViewModelStore()
+        try {
+            val reloadedViewModel = SettingsViewModel(fakeSettingsRepo, fakeAuthRepo, fakeSyncRepo, apiClient)
+            reloadStore.put("reloaded", reloadedViewModel)
+            awaitCondition { reloadedViewModel.settingsState.value.isSettingsLoaded }
+
+            val reloaded = reloadedViewModel.settingsState.value
+            assertTrue(reloaded.isCrossfadeEnabled)
+            assertEquals(8.0, reloaded.crossfadeDurationSeconds)
+            assertEquals("Overlap", reloaded.crossfadeStyle)
+            assertTrue(reloaded.isVolumeNormalizationEnabled)
+            assertTrue(reloaded.wifiOnlyPreload)
+            assertFalse(reloaded.wifiOnlyDownload)
+        } finally {
+            reloadStore.clear()
+        }
+    }
 }
 
 class FakeSettingsRepository : SettingsRepository {
-    private var info = SettingsInfo(
-        id = 1L,
-        hasNavigationSupportOn = true,
-        isDarkThemeOn = true,
-        palletColor = "Blue",
-        customPrimary = null,
-        customSecondary = null,
-        customBackground = null,
-        customSurface = null,
-        isFirstLaunch = true,
-        isOngoingStreamEnabled = true,
-        isEqEnabled = false,
-        eqPreset = "Flat",
-        eqBands = ""
+    private val _info = MutableStateFlow(
+        SettingsInfo(
+            id = 1L,
+            hasNavigationSupportOn = true,
+            isDarkThemeOn = true,
+            palletColor = "Blue",
+            customPrimary = null,
+            customSecondary = null,
+            customBackground = null,
+            customSurface = null,
+            isFirstLaunch = true,
+            isOngoingStreamEnabled = true,
+            isEqEnabled = false,
+            eqPreset = "Flat",
+            eqBands = "",
+            isCrossfadeEnabled = false,
+            crossfadeDurationSeconds = 5L,
+            crossfadeStyle = "Smooth Blend",
+            isVolumeNormalizationEnabled = false,
+            wifiOnlyPreload = false,
+            wifiOnlyDownload = true,
+            playbackSpeed = 1.0
+        )
     )
+
+    override val settingsFlow: StateFlow<SettingsInfo> = _info.asStateFlow()
 
     override fun saveSettingsInfo(
         hasNavigationSupportOn: Boolean,
@@ -287,28 +383,46 @@ class FakeSettingsRepository : SettingsRepository {
         eqPreset: String,
         eqBands: String
     ) {
-        info = SettingsInfo(
-            id = 1L,
-            hasNavigationSupportOn = hasNavigationSupportOn,
-            isDarkThemeOn = isDarkThemeOn,
-            palletColor = palletColor,
-            customPrimary = customPrimary,
-            customSecondary = customSecondary,
-            customBackground = customBackground,
-            customSurface = customSurface,
-            isFirstLaunch = isFirstLaunch,
-            isOngoingStreamEnabled = isOngoingStreamEnabled,
-            isEqEnabled = isEqEnabled,
-            eqPreset = eqPreset,
-            eqBands = eqBands
-        )
+        _info.update { current ->
+            current.copy(
+                hasNavigationSupportOn = hasNavigationSupportOn,
+                isDarkThemeOn = isDarkThemeOn,
+                palletColor = palletColor,
+                customPrimary = customPrimary,
+                customSecondary = customSecondary,
+                customBackground = customBackground,
+                customSurface = customSurface,
+                isFirstLaunch = isFirstLaunch,
+                isOngoingStreamEnabled = isOngoingStreamEnabled,
+                isEqEnabled = isEqEnabled,
+                eqPreset = eqPreset,
+                eqBands = eqBands
+            )
+        }
     }
 
-    override var isCrossfadeEnabled: Boolean = false
-    override var crossfadeDurationSeconds: Double = 5.0
-    override var crossfadeStyle: String = "Radio Segue"
-    override var isVolumeNormalizationEnabled: Boolean = false
-    override fun getSettingsInfo(): SettingsInfo = info
+    override var isCrossfadeEnabled: Boolean
+        get() = _info.value.isCrossfadeEnabled
+        set(value) { _info.update { it.copy(isCrossfadeEnabled = value) } }
+    override var crossfadeDurationSeconds: Double
+        get() = _info.value.crossfadeDurationSeconds.toDouble()
+        set(value) { _info.update { it.copy(crossfadeDurationSeconds = value.toLong()) } }
+    override var crossfadeStyle: String
+        get() = _info.value.crossfadeStyle
+        set(value) { _info.update { it.copy(crossfadeStyle = value) } }
+    override var isVolumeNormalizationEnabled: Boolean
+        get() = _info.value.isVolumeNormalizationEnabled
+        set(value) { _info.update { it.copy(isVolumeNormalizationEnabled = value) } }
+    override var wifiOnlyPreload: Boolean
+        get() = _info.value.wifiOnlyPreload
+        set(value) { _info.update { it.copy(wifiOnlyPreload = value) } }
+    override var wifiOnlyDownload: Boolean
+        get() = _info.value.wifiOnlyDownload
+        set(value) { _info.update { it.copy(wifiOnlyDownload = value) } }
+    override var playbackSpeed: Float
+        get() = _info.value.playbackSpeed.toFloat()
+        set(value) { _info.update { it.copy(playbackSpeed = value.toDouble()) } }
+    override fun getSettingsInfo(): SettingsInfo = _info.value
 
     override fun blockUser(userId: String, username: String) {}
     override fun unblockUser(userId: String) {}

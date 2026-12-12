@@ -2,7 +2,6 @@
 kotlinVersion = "2.4.0"
 coroutinesVersion = "1.11.0"
 ktorVersion = "3.5.0"
-composeUiVersion = "1.11.2"
 lifecycleVersion = "2.10.0"
 navigationVersion = "2.9.2"
 koinVersion = "4.2.1"
@@ -15,17 +14,14 @@ datetimeVersion = "0.8.0"
 coil3Version = "3.5.0"
 workVersion = "2.11.2"
 agpVersion = "9.2.1"
-materialVersion = "1.14.0"
 appcompatVersion = "1.7.1"
-constraintlayoutVersion = "2.2.1"
 activityVersion = "1.13.0"
 paletteVersion = "1.0.0"
 splashscreenVersion = "1.2.0"
 leakcanaryVersion = "2.14"
 coreKtxVersion = "1.18.0"
-mediaLegacyVersion = "1.8.0"
 kermitVersion = "2.0.4"
-composeMaterial3Version = "1.4.0"
+windowVersion = "1.4.0"
 jetbrainsComposeMaterial3Version = "1.9.0"
 materialIconsVersion = "1.7.3"
 android-compileSdk = "37"
@@ -46,6 +42,7 @@ ktor-client-darwin = { module = "io.ktor:ktor-client-darwin", version.ref = "kto
 ktor-client-content-negotiation = { module = "io.ktor:ktor-client-content-negotiation", version.ref = "ktorVersion" }
 ktor-serialization-kotlinx-json = { module = "io.ktor:ktor-serialization-kotlinx-json", version.ref = "ktorVersion" }
 ktor-client-logging = { module = "io.ktor:ktor-client-logging", version.ref = "ktorVersion" }
+ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktorVersion" }
 
 jetbrains-compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "composeMultiplatformVersion" }
 jetbrains-compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "composeMultiplatformVersion" }
@@ -54,24 +51,18 @@ jetbrains-compose-material3 = { module = "org.jetbrains.compose.material3:materi
 jetbrains-compose-resources = { module = "org.jetbrains.compose.components:components-resources", version.ref = "composeMultiplatformVersion" }
 jetbrains-compose-ui-tooling-preview = { module = "org.jetbrains.compose.components:components-ui-tooling-preview", version.ref = "composeMultiplatformVersion" }
 
-compose-ui = { module = "androidx.compose.ui:ui", version.ref = "composeUiVersion" }
-compose-ui-util = { module = "androidx.compose.ui:ui-util", version.ref = "composeUiVersion" }
-compose-ui-preview = { module = "androidx.compose.ui:ui-tooling-preview", version.ref = "composeUiVersion" }
-compose-material3 = { module = "androidx.compose.material3:material3", version.ref = "composeMaterial3Version" }
 compose-material-icons-core = { module = "org.jetbrains.compose.material:material-icons-core", version.ref = "materialIconsVersion" }
 compose-material-icons-extended = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "materialIconsVersion" }
-compose-animation = { module = "androidx.compose.animation:animation", version.ref = "composeUiVersion" }
 
 navigation-compose = { module = "org.jetbrains.androidx.navigation:navigation-compose", version.ref = "navigationVersion" }
 
 lifecycle-viewmodel = { module = "androidx.lifecycle:lifecycle-viewmodel", version.ref = "lifecycleVersion" }
 lifecycle-runtime = { module = "androidx.lifecycle:lifecycle-runtime", version.ref = "lifecycleVersion" }
 lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycleVersion" }
-lifecycle-runtime-ktx = { module = "androidx.lifecycle:lifecycle-runtime-ktx", version.ref = "lifecycleVersion" }
-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", version.ref = "lifecycleVersion" }
 
 sqldelight-android-driver = { module = "app.cash.sqldelight:android-driver", version.ref = "sqldelightVersion" }
 sqldelight-native-driver = { module = "app.cash.sqldelight:native-driver", version.ref = "sqldelightVersion" }
+sqldelight-sqlite-driver = { module = "app.cash.sqldelight:sqlite-driver", version.ref = "sqldelightVersion" }
 sqldelight-coroutines-extensions = { module = "app.cash.sqldelight:coroutines-extensions", version.ref = "sqldelightVersion" }
 
 koin-core = { module = "io.insert-koin:koin-core", version.ref = "koinVersion" }
@@ -91,17 +82,14 @@ coil3-network-ktor = { module = "io.coil-kt.coil3:coil-network-ktor3", version.r
 androidx-palette = { module = "androidx.palette:palette-ktx", version.ref = "paletteVersion" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtxVersion" }
 androidx-core-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "splashscreenVersion" }
-android-material = { module = "com.google.android.material:material", version.ref = "materialVersion" }
 androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompatVersion" }
-androidx-constraintlayout = { module = "androidx.constraintlayout:constraintlayout", version.ref = "constraintlayoutVersion" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityVersion" }
+androidx-window = { module = "androidx.window:window", version.ref = "windowVersion" }
 leakcanary-android = { module = "com.squareup.leakcanary:leakcanary-android", version.ref = "leakcanaryVersion" }
-androidx-media = { module = "androidx.media:media", version.ref = "mediaLegacyVersion" }
 kermit = { module = "co.touchlab:kermit", version.ref = "kermitVersion" }
 
 [bundles]
 ktor = ["ktor-client-core", "ktor-client-content-negotiation", "ktor-serialization-kotlinx-json", "ktor-client-logging"]
-compose = ["compose-ui", "compose-ui-util", "compose-ui-preview", "compose-material3", "compose-animation"]
 media3 = ["media3-exoplayer", "media3-session", "media3-ui", "media3-common"]
 
 [plugins]

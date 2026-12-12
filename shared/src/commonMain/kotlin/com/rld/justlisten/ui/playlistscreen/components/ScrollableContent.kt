@@ -38,6 +38,7 @@ import com.rld.justlisten.ui.theme.typography
 import com.rld.justlisten.viewmodel.screens.playlist.*
 import com.rld.justlisten.viewmodel.screens.search.TrackItem
 import com.rld.justlisten.ui.utils.getGreetingText
+import com.rld.justlisten.navigation.LocalIosNavigationCallbacks
 import com.rld.justlisten.navigation.LocalNativeBottomOverlayPadding
 
 import com.rld.justlisten.ui.components.MusicLoadingSpinner
@@ -62,6 +63,7 @@ fun ScrollableContent(
     val currentlyPlayingPlaylistId = musicPlayer.currentlyPlayingPlaylistId
     val isPlaying = playbackState.status == PlaybackStatus.PLAYING
     val bottomContentPadding = LocalNativeBottomOverlayPadding.current
+    val isIosNativeNavigation = LocalIosNavigationCallbacks.current != null
 
     Column(
         modifier = Modifier
@@ -91,6 +93,7 @@ fun ScrollableContent(
                         model = remember(avatarUrl, context) {
                             ImageRequest.Builder(context)
                                 .data(avatarUrl)
+                                .size(120, 120)
                                 .build()
                         }
                     )
@@ -136,26 +139,34 @@ fun ScrollableContent(
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (playlistState.sessionState is SessionState.Authenticated) {
-                    Icon(
-                        imageVector = Icons.Filled.Notifications,
-                        contentDescription = "Notifications",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clickable { onAction(PlaylistScreenAction.NotificationsClicked) }
-                    )
+                    IconButton(
+                        onClick = { onAction(PlaylistScreenAction.NotificationsClicked) },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Notifications,
+                            contentDescription = "Notifications",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
                 }
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = "Search",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clickable { onAction(PlaylistScreenAction.SearchClicked) }
-                )
+                if (!isIosNativeNavigation) {
+                    IconButton(
+                        onClick = { onAction(PlaylistScreenAction.SearchClicked) },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Search",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -228,23 +239,25 @@ fun ScrollableContent(
                     }
                 }
             }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.List,
-                contentDescription = "See All Tracks",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .clickable {
-                        onAction(
-                            PlaylistScreenAction.SeeAllTracksClicked(
-                                categoryName = "${playlistState.selectedCategory.value} Trending",
-                                queryPlaylist = playlistState.selectedCategory.value,
-                                selectedTimeRange = playlistState.selectedTimeRange
-                            )
+            IconButton(
+                onClick = {
+                    onAction(
+                        PlaylistScreenAction.SeeAllTracksClicked(
+                            categoryName = "${playlistState.selectedCategory.value} Trending",
+                            queryPlaylist = playlistState.selectedCategory.value,
+                            selectedTimeRange = playlistState.selectedTimeRange
                         )
-                    }
-            )
+                    )
+                },
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.List,
+                    contentDescription = "See All Tracks",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
         }
 
         // 4. Dynamic horizontal LazyRow tracks slider (Replaces the hardcoded 2x2 grid with a 2-row scrolling grid)
@@ -343,6 +356,7 @@ fun TrackCardItem(
         model = remember(artworkUrl, context) {
             ImageRequest.Builder(context)
                 .data(artworkUrl)
+                .size(168, 168)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .crossfade(false)

@@ -32,24 +32,39 @@ class IosSecureStorage : SecureStorage {
             val cfData = CFBridgingRetain(valueData)
             
             try {
-                // Delete existing first
                 val query = CFDictionaryCreateMutable(null, 3, null, null)
-                CFDictionaryAddValue(query, kSecClass, kSecClassGenericPassword)
-                CFDictionaryAddValue(query, kSecAttrService, cfService)
-                CFDictionaryAddValue(query, kSecAttrAccount, cfKey)
-                SecItemDelete(query)
-
-                // Add the new item
                 val attributes = CFDictionaryCreateMutable(null, 5, null, null)
-                CFDictionaryAddValue(attributes, kSecClass, kSecClassGenericPassword)
-                CFDictionaryAddValue(attributes, kSecAttrService, cfService)
-                CFDictionaryAddValue(attributes, kSecAttrAccount, cfKey)
-                CFDictionaryAddValue(attributes, kSecValueData, cfData)
-                CFDictionaryAddValue(attributes, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlock)
-                
-                val status = SecItemAdd(attributes, null)
-                if (status != errSecSuccess) {
-                    co.touchlab.kermit.Logger.e { "IosSecureStorage saveToken error status: $status" }
+                try {
+                    CFDictionaryAddValue(query, kSecClass, kSecClassGenericPassword)
+                    CFDictionaryAddValue(query, kSecAttrService, cfService)
+                    CFDictionaryAddValue(query, kSecAttrAccount, cfKey)
+                    CFDictionaryAddValue(attributes, kSecValueData, cfData)
+                    CFDictionaryAddValue(attributes, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+
+                    // Replace in place: deleting first loses the saved session if the
+                    // subsequent write fails or another request reads during that gap.
+                    var status = SecItemUpdate(query, attributes)
+                    if (status == errSecItemNotFound) {
+                        CFDictionaryAddValue(attributes, kSecClass, kSecClassGenericPassword)
+                        CFDictionaryAddValue(attributes, kSecAttrService, cfService)
+                        CFDictionaryAddValue(attributes, kSecAttrAccount, cfKey)
+                        status = SecItemAdd(attributes, null)
+                    } else if (status == errSecDuplicateItem || status == errSecParam) {
+                        // Migrate legacy items stored under kSecAttrAccessibleAfterFirstUnlock
+                        // when Keychain rejects an in-place accessibility class change.
+                        SecItemDelete(query)
+                        CFDictionaryAddValue(attributes, kSecClass, kSecClassGenericPassword)
+                        CFDictionaryAddValue(attributes, kSecAttrService, cfService)
+                        CFDictionaryAddValue(attributes, kSecAttrAccount, cfKey)
+                        status = SecItemAdd(attributes, null)
+                    }
+                    if (status != errSecSuccess) {
+                        co.touchlab.kermit.Logger.e { "IosSecureStorage saveToken error status: $status" }
+                        error("Unable to save secure storage item (status $status)")
+                    }
+                } finally {
+                    CFRelease(query)
+                    CFRelease(attributes)
                 }
             } finally {
                 CFRelease(cfKey)
@@ -69,32 +84,36 @@ class IosSecureStorage : SecureStorage {
             
             try {
                 val query = CFDictionaryCreateMutable(null, 5, null, null)
-                CFDictionaryAddValue(query, kSecClass, kSecClassGenericPassword)
-                CFDictionaryAddValue(query, kSecAttrService, cfService)
-                CFDictionaryAddValue(query, kSecAttrAccount, cfKey)
-                CFDictionaryAddValue(query, kSecReturnData, kCFBooleanTrue)
-                CFDictionaryAddValue(query, kSecMatchLimit, kSecMatchLimitOne)
+                try {
+                    CFDictionaryAddValue(query, kSecClass, kSecClassGenericPassword)
+                    CFDictionaryAddValue(query, kSecAttrService, cfService)
+                    CFDictionaryAddValue(query, kSecAttrAccount, cfKey)
+                    CFDictionaryAddValue(query, kSecReturnData, kCFBooleanTrue)
+                    CFDictionaryAddValue(query, kSecMatchLimit, kSecMatchLimitOne)
 
-                val resultRef = alloc<CFTypeRefVar>()
-                val status = SecItemCopyMatching(query, resultRef.ptr)
-                
-                if (status == errSecSuccess) {
-                    val retainedData = resultRef.value
-                    if (retainedData != null) {
-                        val nsData = CFBridgingRelease(retainedData) as? NSData
-                        if (nsData != null) {
-                            NSString.create(data = nsData, encoding = NSUTF8StringEncoding)?.toString()
+                    val resultRef = alloc<CFTypeRefVar>()
+                    val status = SecItemCopyMatching(query, resultRef.ptr)
+
+                    if (status == errSecSuccess) {
+                        val retainedData = resultRef.value
+                        if (retainedData != null) {
+                            val nsData = CFBridgingRelease(retainedData) as? NSData
+                            if (nsData != null) {
+                                NSString.create(data = nsData, encoding = NSUTF8StringEncoding)?.toString()
+                            } else {
+                                null
+                            }
                         } else {
                             null
                         }
                     } else {
+                        if (status != errSecItemNotFound) {
+                            co.touchlab.kermit.Logger.e { "IosSecureStorage getToken error status: $status" }
+                        }
                         null
                     }
-                } else {
-                    if (status != errSecItemNotFound) {
-                        co.touchlab.kermit.Logger.e { "IosSecureStorage getToken error status: $status" }
-                    }
-                    null
+                } finally {
+                    CFRelease(query)
                 }
             } finally {
                 CFRelease(cfKey)
@@ -109,9 +128,13 @@ class IosSecureStorage : SecureStorage {
             val cfService = CFBridgingRetain(nsService)
             try {
                 val query = CFDictionaryCreateMutable(null, 2, null, null)
-                CFDictionaryAddValue(query, kSecClass, kSecClassGenericPassword)
-                CFDictionaryAddValue(query, kSecAttrService, cfService)
-                SecItemDelete(query)
+                try {
+                    CFDictionaryAddValue(query, kSecClass, kSecClassGenericPassword)
+                    CFDictionaryAddValue(query, kSecAttrService, cfService)
+                    SecItemDelete(query)
+                } finally {
+                    CFRelease(query)
+                }
             } finally {
                 CFRelease(cfService)
             }

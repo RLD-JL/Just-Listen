@@ -54,6 +54,7 @@ fun PlaylistRowItem(
             model = remember(playlistItem.songIconList.songImageURL480px, context) {
                 ImageRequest.Builder(context)
                     .data(playlistItem.songIconList.songImageURL480px)
+                    .size(360, 320)
                     .build()
             }
         )

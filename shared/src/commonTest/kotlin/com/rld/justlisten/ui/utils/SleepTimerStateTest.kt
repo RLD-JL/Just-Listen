@@ -3,6 +3,8 @@ package com.rld.justlisten.ui.utils
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class SleepTimerStateTest {
     private var nowMs = 1_000_000L
@@ -54,5 +56,37 @@ class SleepTimerStateTest {
     fun rejectsNonPositiveDurations() {
         assertFailsWith<IllegalArgumentException> { state.start(minutes = 0) }
         assertFailsWith<IllegalArgumentException> { state.extend(minutes = -1) }
+    }
+
+    @Test
+    fun startEndOfTrackActivatesEndOfTrackAndClearsCountdown() {
+        state.start(minutes = 20)
+        assertFalse(state.endOfTrack)
+        assertEquals(20 * 60_000L, state.remainingTimeMs())
+
+        state.startEndOfTrack()
+        assertTrue(state.endOfTrack)
+        assertEquals(0L, state.remainingTimeMs())
+
+        state.clear()
+        assertFalse(state.endOfTrack)
+        assertEquals(0L, state.remainingTimeMs())
+    }
+
+    @Test
+    fun timedStartOrExtendClearsEndOfTrackFlag() {
+        state.startEndOfTrack()
+        assertTrue(state.endOfTrack)
+
+        assertEquals(15 * 60_000L, state.start(minutes = 15))
+        assertFalse(state.endOfTrack)
+        assertEquals(15 * 60_000L, state.remainingTimeMs())
+
+        state.startEndOfTrack()
+        assertTrue(state.endOfTrack)
+
+        assertEquals(10 * 60_000L, state.extend(minutes = 10))
+        assertFalse(state.endOfTrack)
+        assertEquals(10 * 60_000L, state.remainingTimeMs())
     }
 }

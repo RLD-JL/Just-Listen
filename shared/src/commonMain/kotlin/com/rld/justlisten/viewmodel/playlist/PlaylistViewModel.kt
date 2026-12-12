@@ -11,12 +11,14 @@ import com.rld.justlisten.viewmodel.screens.playlist.PlayListEnum
 import com.rld.justlisten.viewmodel.screens.playlist.PlaylistState
 import com.rld.justlisten.viewmodel.screens.playlist.TimeRange
 import com.rld.justlisten.viewmodel.screens.playlist.TracksCategory
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 
@@ -28,6 +30,10 @@ class PlaylistViewModel(
 
     private val _playlistState = MutableStateFlow(PlaylistState(isLoading = true))
     val playlistState: StateFlow<PlaylistState> = _playlistState.asStateFlow()
+
+    private var refreshJob: Job? = null
+    private var tracksJob: Job? = null
+    private val fetchPlaylistJobs = mutableMapOf<PlayListEnum, Job>()
 
     var currentPlaylistId: String = ""
 
@@ -67,79 +73,104 @@ class PlaylistViewModel(
 
     fun refreshScreen() {
         getNewTracks(TracksCategory.ALL, TimeRange.WEEK)
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             _playlistState.update { it.copy(isLoading = true) }
-            var queryIndex = Random.nextInt(0, list.size)
+            val queryIndex = Random.nextInt(0, list.size)
             val queryIndex2 = Random.nextInt(0, list.size).let {
                 if (it == queryIndex) if (it > 0) it - 1 else it + 1 else it
             }
-            coroutineScope {
-                val top = async { playlistRepository.getPlaylist(20, PlayListEnum.TOP_PLAYLIST) }
-                val remix = async {
-                    playlistRepository.getPlaylist(20, PlayListEnum.REMIX, queryPlaylist = list[queryIndex])
-                }
-                val hot = async {
-                    playlistRepository.getPlaylist(20, PlayListEnum.HOT, queryPlaylist = list[queryIndex2])
+            try {
+                val (topItems, remixItems, hotItems) = coroutineScope {
+                    val top = async { playlistRepository.getPlaylist(20, PlayListEnum.TOP_PLAYLIST) }
+                    val remix = async {
+                        playlistRepository.getPlaylist(20, PlayListEnum.REMIX, queryPlaylist = list[queryIndex])
+                    }
+                    val hot = async {
+                        playlistRepository.getPlaylist(20, PlayListEnum.HOT, queryPlaylist = list[queryIndex2])
+                    }
+                    Triple(top.await().shuffled(), remix.await().shuffled(), hot.await().shuffled())
                 }
                 _playlistState.update {
                     it.copy(
-                        remixPlaylist = remix.await().shuffled(),
+                        remixPlaylist = remixItems,
                         isLoading = false,
                         queryIndex = queryIndex,
                         queryIndex2 = queryIndex2,
-                        playlistItems = top.await().shuffled(),
-                        hotPlaylist = hot.await().shuffled(),
+                        playlistItems = topItems,
+                        hotPlaylist = hotItems,
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _playlistState.update { it.copy(isLoading = false) }
             }
         }
     }
 
     fun fetchPlaylist(index: Int, playlistEnum: PlayListEnum, queryPlaylist: String = "Rock") {
-        viewModelScope.launch {
-            _playlistState.update { state ->
-                when (playlistEnum) {
-                    PlayListEnum.TOP_PLAYLIST -> {
-                        val items = playlistRepository.getPlaylist(index, playlistEnum)
-                        if (items.size == state.playlistItems.size) {
-                            state.copy(lastFetchPlaylist = true)
-                        } else {
-                            state.copy(playlistItems = items)
-                        }
-                    }
-                    PlayListEnum.REMIX -> {
-                        val items = playlistRepository.getPlaylist(index, playlistEnum, queryPlaylist = queryPlaylist)
-                        if (items.size == state.remixPlaylist.size) {
-                            state.copy(lastFetchRemix = true)
-                        } else {
-                            state.copy(remixPlaylist = items)
-                        }
-                    }
-                    PlayListEnum.HOT -> {
-                        val items = playlistRepository.getPlaylist(index, playlistEnum, queryPlaylist = queryPlaylist)
-                        if (items.size == state.hotPlaylist.size) {
-                            state.copy(lastFetchHot = true)
-                        } else {
-                            state.copy(hotPlaylist = items)
-                        }
-                    }
-                    else -> state
+        fetchPlaylistJobs[playlistEnum]?.cancel()
+        fetchPlaylistJobs[playlistEnum] = viewModelScope.launch {
+            try {
+                val items = when (playlistEnum) {
+                    PlayListEnum.TOP_PLAYLIST -> playlistRepository.getPlaylist(index, playlistEnum)
+                    PlayListEnum.REMIX, PlayListEnum.HOT ->
+                        playlistRepository.getPlaylist(index, playlistEnum, queryPlaylist = queryPlaylist)
+                    else -> return@launch
                 }
+                _playlistState.update { state ->
+                    when (playlistEnum) {
+                        PlayListEnum.TOP_PLAYLIST -> {
+                            if (items.size == state.playlistItems.size) {
+                                state.copy(lastFetchPlaylist = true)
+                            } else {
+                                state.copy(playlistItems = items)
+                            }
+                        }
+                        PlayListEnum.REMIX -> {
+                            if (items.size == state.remixPlaylist.size) {
+                                state.copy(lastFetchRemix = true)
+                            } else {
+                                state.copy(remixPlaylist = items)
+                            }
+                        }
+                        PlayListEnum.HOT -> {
+                            if (items.size == state.hotPlaylist.size) {
+                                state.copy(lastFetchHot = true)
+                            } else {
+                                state.copy(hotPlaylist = items)
+                            }
+                        }
+                        else -> state
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep existing playlist state on fetch failure
             }
         }
     }
 
     fun getNewTracks(category: TracksCategory, timeRange: TimeRange) {
-        viewModelScope.launch {
+        tracksJob?.cancel()
+        tracksJob = viewModelScope.launch {
             _playlistState.update { it.copy(tracksLoading = true, selectedCategory = category, selectedTimeRange = timeRange) }
-            val time = when (timeRange) {
-                TimeRange.ALLTIME -> "allTime"
-                TimeRange.MONTH -> TimeRange.MONTH.value.lowercase()
-                TimeRange.WEEK -> TimeRange.WEEK.value.lowercase()
+            try {
+                val time = when (timeRange) {
+                    TimeRange.ALLTIME -> "allTime"
+                    TimeRange.MONTH -> TimeRange.MONTH.value.lowercase()
+                    TimeRange.WEEK -> TimeRange.WEEK.value.lowercase()
+                }
+                val searchCategory = if (category == TracksCategory.ALL) "All" else if (category == TracksCategory.RAP) "Hip-Hop/Rap" else category.value
+                val tracks = playlistRepository.getTracks(16, searchCategory, time)
+                _playlistState.update { it.copy(tracksList = tracks, tracksLoading = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _playlistState.update { it.copy(tracksLoading = false) }
             }
-            val searchCategory = if (category == TracksCategory.ALL) "All" else if (category == TracksCategory.RAP) "Hip-Hop/Rap" else category.value
-            val tracks = playlistRepository.getTracks(16, searchCategory, time)
-            _playlistState.update { it.copy(tracksList = tracks, tracksLoading = false) }
         }
     }
 

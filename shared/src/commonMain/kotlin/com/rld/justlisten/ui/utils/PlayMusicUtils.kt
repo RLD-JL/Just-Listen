@@ -8,11 +8,13 @@ import com.rld.justlisten.datalayer.models.UserModel
 import com.rld.justlisten.viewmodel.screens.search.TrackItem
 import com.rld.justlisten.viewmodel.screens.playlist.PlaylistItem
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-private val loggingScope = CoroutineScope(Dispatchers.Default)
+private val loggingScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
 fun getColorPallet(pallet: String): ColorPallet {
     return when (pallet) {
@@ -45,11 +47,16 @@ fun playMusicFromId(
                 else -> UserModel(username = song.user, id = song.userId)
             }
             loggingScope.launch {
-                repo.saveSongToRecent(
-                    song.id, song.title,
-                    userModel,
-                    song.songIconList, song.playlistTitle
-                )
+                try {
+                    repo.saveSongToRecent(
+                        song.id, song.title,
+                        userModel,
+                        song.songIconList, song.playlistTitle
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                }
             }
         }
     }
@@ -75,11 +82,16 @@ fun playMusic(
                 else -> UserModel(username = song.user, id = song.userId)
             }
             loggingScope.launch {
-                repo.saveSongToRecent(
-                    song.id, song.title,
-                    userModel,
-                    song.songIconList, song.playlistTitle
-                )
+                try {
+                    repo.saveSongToRecent(
+                        song.id, song.title,
+                        userModel,
+                        song.songIconList, song.playlistTitle
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                }
             }
         }
     }

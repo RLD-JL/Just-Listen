@@ -24,6 +24,7 @@ CREATE TABLE PlayHistory (
 );
 
 CREATE INDEX idx_playhistory_songid ON PlayHistory(songId);
+CREATE INDEX idx_playhistory_completed ON PlayHistory(songId, completed);
 CREATE INDEX idx_library_favoriteSong ON Library(favoriteSong) WHERE favoriteSong = 1;
 CREATE INDEX idx_library_recentPlayed ON Library(recentPlayed, recentIncrement) WHERE recentPlayed = 1;
 CREATE INDEX idx_library_artistId ON Library(artistId);
@@ -119,3 +120,14 @@ GROUP BY L.artistId
 HAVING plays > 0
 ORDER BY plays DESC, totalDurationSec DESC
 LIMIT 1;
+
+getPlayLogsForInsights:
+SELECT songId, timestamp AS playedAt, durationPlayedSec AS durationPlayed, completed
+FROM PlayHistory
+ORDER BY timestamp DESC;
+
+getPlayLogsSince:
+SELECT songId, timestamp AS playedAt, durationPlayedSec AS durationPlayed, completed
+FROM PlayHistory
+WHERE timestamp >= :sinceTimestamp
+ORDER BY timestamp DESC;

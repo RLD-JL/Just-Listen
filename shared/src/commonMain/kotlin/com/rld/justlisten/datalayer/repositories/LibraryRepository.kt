@@ -139,9 +139,11 @@ class LibraryRepositoryImpl(
         localDb.updatePlaylistSongs(playlistName, playlistDescription, songList, isRemote, isPrivate, playlistId)
         
         val playlist = localDb.addPlaylistQueries.getPlaylistByName(playlistName).executeAsOneOrNull()
-        if (playlist != null && playlist.isRemote && !playlist.playlistId.isNullOrBlank()) {
+        if (playlist != null && playlist.isRemote) {
             if (authRepository.sessionState.value is SessionState.Authenticated) {
-                syncRepository.enqueuePlaylistUpdateTask(playlist.playlistId, songList)
+                val targetId = playlist.playlistId?.takeIf { it.isNotBlank() }
+                    ?: "${SyncRepository.LOCAL_PLAYLIST_TARGET_PREFIX}${playlist.playlistName}"
+                syncRepository.enqueuePlaylistUpdateTask(targetId, songList)
             }
         }
     }
@@ -149,9 +151,11 @@ class LibraryRepositoryImpl(
     override suspend fun deletePlaylist(playlistName: String) = withContext(Dispatchers.IO) {
         val playlist = localDb.addPlaylistQueries.getPlaylistByName(playlistName).executeAsOneOrNull()
         localDb.deletePlaylist(playlistName)
-        if (playlist != null && playlist.isRemote && !playlist.playlistId.isNullOrBlank()) {
+        if (playlist != null && playlist.isRemote) {
             if (authRepository.sessionState.value is SessionState.Authenticated) {
-                syncRepository.enqueuePlaylistDeleteTask(playlist.playlistId)
+                val targetId = playlist.playlistId?.takeIf { it.isNotBlank() }
+                    ?: "${SyncRepository.LOCAL_PLAYLIST_TARGET_PREFIX}${playlist.playlistName}"
+                syncRepository.enqueuePlaylistDeleteTask(targetId)
             }
         }
     }
@@ -159,9 +163,11 @@ class LibraryRepositoryImpl(
     override suspend fun updatePlaylistName(oldName: String, newName: String) = withContext(Dispatchers.IO) {
         localDb.updatePlaylistName(oldName, newName)
         val playlist = localDb.addPlaylistQueries.getPlaylistByName(newName).executeAsOneOrNull()
-        if (playlist != null && playlist.isRemote && !playlist.playlistId.isNullOrBlank()) {
+        if (playlist != null && playlist.isRemote) {
             if (authRepository.sessionState.value is SessionState.Authenticated) {
-                syncRepository.enqueuePlaylistDetailsUpdateTask(playlist.playlistId, newName, playlist.playlistDescription)
+                val targetId = playlist.playlistId?.takeIf { it.isNotBlank() }
+                    ?: "${SyncRepository.LOCAL_PLAYLIST_TARGET_PREFIX}$oldName"
+                syncRepository.enqueuePlaylistDetailsUpdateTask(targetId, newName, playlist.playlistDescription)
             }
         }
     }

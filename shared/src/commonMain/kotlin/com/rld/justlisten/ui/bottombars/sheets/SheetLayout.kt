@@ -1,6 +1,7 @@
 package com.rld.justlisten.ui.bottombars.sheets
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.graphics.painter.Painter
 import com.rld.justlisten.ui.bottombars.playbar.components.addplaylist.AddPlaylistOption
@@ -22,6 +23,9 @@ fun SheetLayout(
 ) {
     when (currentScreen) {
         BottomSheetScreen.AddPlaylist -> {
+            LaunchedEffect(Unit) {
+                getLatestPlaylist()
+            }
             AddPlaylistOption(
                 title = title,
                 addPlaylistList = addPlaylistList,
@@ -29,7 +33,6 @@ fun SheetLayout(
                 clickedToAddSongToPlaylist = clickedToAddSongToPlaylist,
                 currentSongId = currentSongId
             )
-            getLatestPlaylist()
         }
         is BottomSheetScreen.Comments -> {
             com.rld.justlisten.ui.bottombars.sheets.components.CommentsView(

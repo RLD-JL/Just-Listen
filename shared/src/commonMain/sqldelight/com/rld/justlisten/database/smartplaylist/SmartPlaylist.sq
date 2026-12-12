@@ -1,0 +1,46 @@
+import kotlin.Boolean;
+
+CREATE TABLE SmartPlaylistRule (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    ruleType TEXT NOT NULL,
+    minPlayCount INTEGER NOT NULL DEFAULT 0,
+    favoritesOnly INTEGER AS Boolean NOT NULL DEFAULT 0,
+    recentDays INTEGER NOT NULL DEFAULT 0,
+    genreFilter TEXT NOT NULL DEFAULT '',
+    maxTracks INTEGER NOT NULL DEFAULT 50,
+    createdAt INTEGER NOT NULL DEFAULT 0
+);
+
+getAllSmartPlaylists:
+SELECT * FROM SmartPlaylistRule ORDER BY createdAt DESC;
+
+getSmartPlaylistById:
+SELECT * FROM SmartPlaylistRule WHERE id = :id;
+
+upsertSmartPlaylist:
+INSERT OR REPLACE INTO SmartPlaylistRule(
+    id,
+    name,
+    ruleType,
+    minPlayCount,
+    favoritesOnly,
+    recentDays,
+    genreFilter,
+    maxTracks,
+    createdAt
+)
+VALUES (
+    :id,
+    :name,
+    :ruleType,
+    :minPlayCount,
+    :favoritesOnly,
+    :recentDays,
+    :genreFilter,
+    :maxTracks,
+    :createdAt
+);
+
+deleteSmartPlaylist:
+DELETE FROM SmartPlaylistRule WHERE id = :id;

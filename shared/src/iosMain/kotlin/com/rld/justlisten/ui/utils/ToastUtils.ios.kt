@@ -12,30 +12,35 @@ actual fun showToast(message: String) {
     Logger.i { "iOS Toast: $message" }
     dispatch_async(dispatch_get_main_queue()) {
         val window = UIApplication.sharedApplication.connectedScenes
-            .firstOrNull { it is UIWindowScene }
-            ?.let { scene -> (scene as UIWindowScene).windows.firstOrNull { (it as? UIWindow)?.isKeyWindow() == true } as? UIWindow }
-        val view = window?.rootViewController?.view ?: return@dispatch_async
+            .mapNotNull { it as? UIWindowScene }
+            .flatMap { it.windows }
+            .mapNotNull { it as? UIWindow }
+            .firstOrNull { it.isKeyWindow() }
+            ?: return@dispatch_async
+        val view: UIView = window
         
-        val screenBounds = UIScreen.mainScreen.bounds
+        val screenBounds = window.bounds
         val width = screenBounds.useContents { size.width }
         val height = screenBounds.useContents { size.height }
         
         val toastLabel = UILabel().apply {
-            backgroundColor = UIColor.blackColor.colorWithAlphaComponent(0.8)
+            backgroundColor = UIColor.blackColor.colorWithAlphaComponent(0.85)
             textColor = UIColor.whiteColor
             textAlignment = NSTextAlignmentCenter
             font = UIFont.systemFontOfSize(14.0)
             text = message
             alpha = 0.0
-            layer.cornerRadius = 10.0
+            layer.cornerRadius = 12.0
             clipsToBounds = true
+            userInteractionEnabled = false
         }
         
         val toastWidth = (width - 40.0).coerceAtMost(300.0)
         val toastHeight = 45.0
         val toastX = (width - toastWidth) / 2.0
-        val safeBottom = view.safeAreaInsets.useContents { bottom }
-        val toastY = height - 80.0 - safeBottom
+        val safeBottom = window.safeAreaInsets.useContents { bottom }
+        // Position above the native iOS 26+ Liquid Glass tab bar + mini-player accessory.
+        val toastY = (height - 155.0 - safeBottom).coerceAtLeast(80.0)
         
         toastLabel.setFrame(CGRectMake(toastX, toastY, toastWidth, toastHeight))
         view.addSubview(toastLabel)
