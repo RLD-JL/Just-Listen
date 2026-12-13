@@ -61,9 +61,6 @@ android {
                 ?: gradleLocalProperties(rootDir, providers).getProperty("RELEASE_KEYSTORE_PATH")
             if (!keystorePath.isNullOrEmpty()) {
                 signingConfig = signingConfigs.getByName("release")
-            } else if (System.getenv("CI") == null) {
-                // Allow local R8 release testing on connected devices without requiring release keystore
-                signingConfig = signingConfigs.getByName("debug")
             }
         }
         getByName("debug") {
