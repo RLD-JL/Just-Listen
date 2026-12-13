@@ -25,4 +25,6 @@ interface Item {
         get() = ""
     val isVerified: Boolean
         get() = false
+    val isDownloadable: Boolean
+        get() = false
 }

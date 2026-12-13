@@ -1,6 +1,9 @@
 package com.rld.justlisten.media
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+
+private val defaultPlaybackSpeedFlow: StateFlow<Float> = MutableStateFlow(1.0f)
 
 data class MediaMetadata(
     val id: String,
@@ -15,7 +18,8 @@ data class MediaMetadata(
     val favoriteCount: Int = 0,
     val commentCount: Int = 0,
     val playCount: Int = 0,
-    val artistId: String = ""
+    val artistId: String = "",
+    val isDownloadable: Boolean = false
 )
 
 enum class PlaybackStatus {
@@ -41,13 +45,19 @@ interface MusicPlayer {
     val currentPlaylist: StateFlow<List<MediaMetadata>>
     val isConnected: StateFlow<Boolean>
     val networkError: StateFlow<Boolean>
-    
+    val playbackSpeed: StateFlow<Float>
+        get() = defaultPlaybackSpeedFlow
+
     fun play()
     fun pause()
     fun stop()
     fun skipToNext()
     fun skipToPrevious()
     fun seekTo(position: Long)
+    fun setPlaybackSpeed(speed: Float) {}
+    fun skipBy(deltaMs: Long) {
+        seekTo((playbackPosition.value + deltaMs).coerceAtLeast(0L))
+    }
     fun setShuffleModeEnabled(enabled: Boolean)
     fun setRepeatMode(repeatMode: RepeatMode)
     fun playMedia(mediaId: String)

@@ -9,12 +9,20 @@ internal class SleepTimerState(
     private val currentTimeMs: () -> Long,
 ) {
     private var endTimeMs: Long = 0L
+    var endOfTrack: Boolean = false
+        private set
 
     fun start(minutes: Int): Long {
         require(minutes > 0) { "Sleep timer duration must be positive" }
+        endOfTrack = false
         val delayMs = minutes.toLong() * MILLIS_PER_MINUTE
         endTimeMs = currentTimeMs() + delayMs
         return delayMs
+    }
+
+    fun startEndOfTrack() {
+        endTimeMs = 0L
+        endOfTrack = true
     }
 
     fun remainingTimeMs(): Long =
@@ -22,6 +30,7 @@ internal class SleepTimerState(
 
     fun extend(minutes: Int): Long {
         require(minutes > 0) { "Sleep timer extension must be positive" }
+        endOfTrack = false
         val now = currentTimeMs()
         endTimeMs = maxOf(endTimeMs, now) + minutes.toLong() * MILLIS_PER_MINUTE
         return endTimeMs - now
@@ -29,6 +38,7 @@ internal class SleepTimerState(
 
     fun clear() {
         endTimeMs = 0L
+        endOfTrack = false
     }
 
     private companion object {

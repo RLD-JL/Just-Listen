@@ -13,14 +13,12 @@ plugins {
 val generateBuildConfig by tasks.registering {
     val localProps = gradleLocalProperties(rootDir, providers)
     val apiKey = localProps.getProperty("AUDIUS_API_KEY") ?: System.getenv("AUDIUS_API_KEY") ?: ""
-    val bearerToken = localProps.getProperty("AUDIUS_BEARER_TOKEN") ?: System.getenv("AUDIUS_BEARER_TOKEN") ?: ""
     val playstoreBuild = project.findProperty("playstoreBuild")?.toString()?.toBoolean() ?: false
     val androidVersionName = libs.versions.android.versionName.get()
     val outputDir = layout.buildDirectory.dir("generated/buildconfig/commonMain/kotlin")
     
     inputs.property("playstoreBuild", playstoreBuild)
     inputs.property("apiKey", apiKey)
-    inputs.property("bearerToken", bearerToken)
     inputs.property("androidVersionName", androidVersionName)
     outputs.dir(outputDir)
     doLast {
@@ -32,7 +30,6 @@ val generateBuildConfig by tasks.registering {
             object BuildConfig {
                 const val IS_PLAYSTORE_BUILD: Boolean = $playstoreBuild
                 const val AUDIUS_API_KEY: String = "$apiKey"
-                const val AUDIUS_BEARER_TOKEN: String = "$bearerToken"
                 const val ANDROID_VERSION_NAME: String = "$androidVersionName"
             }
         """.trimIndent())
@@ -40,7 +37,6 @@ val generateBuildConfig by tasks.registering {
 }
 
 kotlin {
-    jvmToolchain(17)
     android {
         namespace = "com.rld.justlisten"
         compileSdk = libs.versions.android.compileSdk.get().toInt()
@@ -48,6 +44,9 @@ kotlin {
         withHostTestBuilder {}.configure {}
         withDeviceTestBuilder { sourceSetTreeName = "test" }
         androidResources { enable = true }
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
     }
 
 
@@ -118,8 +117,8 @@ kotlin {
         }
         val androidHostTest by getting {
             dependencies {
-                implementation("app.cash.sqldelight:sqlite-driver:${libs.versions.sqldelightVersion.get()}")
-                implementation("io.ktor:ktor-client-mock:${libs.versions.ktorVersion.get()}")
+                implementation(libs.sqldelight.sqlite.driver)
+                implementation(libs.ktor.client.mock)
             }
         }
         val androidMain by getting {
@@ -129,10 +128,10 @@ kotlin {
 
                 implementation(libs.bundles.media3)
 
-                implementation(libs.androidx.media)
                 implementation(libs.androidx.palette)
                 implementation(libs.androidx.core.ktx)
                 implementation(libs.androidx.activity.compose)
+                implementation(libs.androidx.window)
 
                 // Additional Android dependencies
                 implementation(libs.androidx.work.runtime)

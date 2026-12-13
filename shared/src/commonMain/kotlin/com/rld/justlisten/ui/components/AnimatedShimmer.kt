@@ -6,61 +6,47 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-fun Modifier.shimmerEffect(): Modifier = composed {
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val translateAnim by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1000f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = 1000,
-                easing = FastOutSlowInEasing
-            ),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "shimmer_translate"
-    )
+private val ShimmerBaseColor = Color(0xFF9E9E9E)
 
-    drawBehind {
-        drawRect(
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFFB8B5B5),
-                    Color(0xFF8F8B8B),
-                    Color(0xFFB8B5B5),
-                ),
-                start = Offset(translateAnim - 200f, translateAnim - 200f),
-                end = Offset(translateAnim, translateAnim)
-            )
-        )
-    }
-}
-
+/**
+ * Lightweight zero-allocation shimmer pulse (avoids creating per-frame LinearGradient shaders).
+ */
 @Composable
 fun AnimatedShimmer(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 8.dp
 ) {
+    val transition = rememberInfiniteTransition(label = "shimmer")
+    val alpha by transition.animateFloat(
+        initialValue = 0.16f,
+        targetValue = 0.34f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = 850,
+                easing = FastOutSlowInEasing
+            ),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "shimmer_alpha"
+    )
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(cornerRadius))
-            .shimmerEffect()
+            .drawBehind {
+                drawRect(color = ShimmerBaseColor.copy(alpha = alpha))
+            }
     )
 }
 

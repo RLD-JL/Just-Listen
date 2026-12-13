@@ -1,125 +1,124 @@
 package com.rld.justlisten.viewmodel.artistprofile
 
 import androidx.lifecycle.viewModelScope
-import com.rld.justlisten.datalayer.webservices.ApiClient
-import com.rld.justlisten.datalayer.webservices.apis.authcalls.getUserProfile
-import com.rld.justlisten.datalayer.webservices.apis.authcalls.getUserPlaylists
-import com.rld.justlisten.datalayer.webservices.apis.authcalls.getUserFollowers
-import com.rld.justlisten.datalayer.webservices.apis.authcalls.getUserFollowing
-import com.rld.justlisten.datalayer.webservices.apis.authcalls.getUserCoins
-import com.rld.justlisten.datalayer.webservices.apis.authcalls.UserCoinModel
-import com.rld.justlisten.datalayer.webservices.apis.writecalls.followUser
-import com.rld.justlisten.datalayer.webservices.apis.writecalls.unfollowUser
+import co.touchlab.kermit.Logger
+import com.rld.justlisten.datalayer.repositories.ArtistProfileRepository
 import com.rld.justlisten.datalayer.repositories.AuthRepository
-import com.rld.justlisten.datalayer.repositories.SessionState
 import com.rld.justlisten.datalayer.repositories.FavoritesRepository
+import com.rld.justlisten.datalayer.repositories.SessionState
+import com.rld.justlisten.datalayer.webservices.apis.authcalls.ProfileImages
 import com.rld.justlisten.navigation.Route
 import com.rld.justlisten.viewmodel.BaseScreenViewModel
 import com.rld.justlisten.viewmodel.screens.artistprofile.ArtistProfileState
 import com.rld.justlisten.viewmodel.screens.playlist.PlaylistItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
-import co.touchlab.kermit.Logger
 
 class ArtistProfileViewModel(
-    private val apiClient: ApiClient,
+    private val artistProfileRepository: ArtistProfileRepository,
     private val authRepository: AuthRepository,
-    private val favoritesRepository: FavoritesRepository
+    @Suppress("UNUSED_PARAMETER")
+    private val favoritesRepository: FavoritesRepository,
 ) : BaseScreenViewModel() {
 
     private val _artistProfileState = MutableStateFlow(ArtistProfileState())
     val artistProfileState: StateFlow<ArtistProfileState> = _artistProfileState.asStateFlow()
 
-    private var loadJob: kotlinx.coroutines.Job? = null
+    private var loadJob: Job? = null
+    private var socialLoadJob: Job? = null
 
     fun load(args: Route.ArtistProfile) {
         val artistId = args.artistId
         loadJob?.cancel()
+        socialLoadJob?.cancel()
         loadJob = viewModelScope.launch {
-            _artistProfileState.update { 
+            _artistProfileState.update {
                 it.copy(
-                    isLoading = true, 
-                    artistProfile = null, 
-                    artistTracks = emptyList(), 
+                    isLoading = true,
+                    artistProfile = null,
+                    artistTracks = emptyList(),
                     artistPlaylists = emptyList(),
                     showConnectPrompt = false,
                     isCurrentUser = false
-                ) 
+                )
             }
             try {
                 val session = authRepository.sessionState.value
                 val currentUserId = if (session is SessionState.Authenticated) session.userProfile.userId else null
                 val isCurrentUser = currentUserId != null && currentUserId == artistId
 
-                // Fetch profile, tracks, and playlists concurrently
-                val profileDeferred = async { apiClient.getUserProfile(artistId) }
-                val tracksDeferred = async { 
-                    apiClient.getResponse<com.rld.justlisten.datalayer.webservices.apis.playlistcalls.PlayListResponse>("/users/$artistId/tracks") 
-                }
-                val playlistsDeferred = async { apiClient.getUserPlaylists(artistId) }
-                val coinsDeferred = async { apiClient.getUserCoins(artistId) }
-
-                var profile = profileDeferred.await()
-                val coins = coinsDeferred.await()
-
-                if (profile != null && isCurrentUser) {
-                    val customName = authRepository.getCustomName(artistId)
-                    val customBio = authRepository.getCustomBio(artistId)
-                    val customProfilePic = authRepository.getCustomProfilePic(artistId)
-                    val customCoverPhoto = authRepository.getCustomCoverPhoto(artistId)
-                    val customLocation = authRepository.getCustomLocation(artistId)
-                    val customXHandle = authRepository.getCustomXHandle(artistId)
-                    val customInstagramHandle = authRepository.getCustomInstagramHandle(artistId)
-                    val customTikTokHandle = authRepository.getCustomTikTokHandle(artistId)
-                    val customWebsite = authRepository.getCustomWebsite(artistId)
-                    val customFanClubFlair = authRepository.getCustomFanClubFlair(artistId)
-
-                    val resolvedFlairMint = when (customFanClubFlair) {
-                        "Highest Balance" -> {
-                            coins.maxByOrNull { it.balanceUsd ?: it.balance.toDoubleOrNull() ?: 0.0 }?.mint
-                        }
-                        "None" -> null
-                        null -> profile.coinFlairMint
-                        else -> customFanClubFlair
+                val (profile, tracks, playlists, coins, favoriteIds) = coroutineScope {
+                    val profileDeferred = async { artistProfileRepository.getUserProfile(artistId) }
+                    val tracksDeferred = async { artistProfileRepository.getUserTracks(artistId) }
+                    val playlistsDeferred = async { artistProfileRepository.getUserPlaylists(artistId) }
+                    val coinsDeferred = async { artistProfileRepository.getUserCoins(artistId) }
+                    val favoriteIdsDeferred = async { artistProfileRepository.getFavoriteIds() }
+                    val overridesDeferred = if (isCurrentUser) {
+                        async { artistProfileRepository.getUserProfileOverrides(artistId) }
+                    } else {
+                        null
                     }
 
-                    profile = profile.copy(
-                        name = customName ?: profile.name,
-                        bio = customBio ?: profile.bio,
-                        profilePicture = if (!customProfilePic.isNullOrBlank()) {
-                            com.rld.justlisten.datalayer.webservices.apis.authcalls.ProfileImages(
-                                image150 = customProfilePic,
-                                image480 = customProfilePic,
-                                image1000 = customProfilePic
-                            )
-                        } else profile.profilePicture,
-                        coverPhoto = if (!customCoverPhoto.isNullOrBlank()) {
-                            com.rld.justlisten.datalayer.webservices.apis.authcalls.ProfileImages(
-                                image640 = customCoverPhoto,
-                                image2000 = customCoverPhoto
-                            )
-                        } else profile.coverPhoto,
-                        location = customLocation ?: profile.location,
-                        twitterHandle = customXHandle ?: profile.twitterHandle,
-                        instagramHandle = customInstagramHandle ?: profile.instagramHandle,
-                        tiktokHandle = customTikTokHandle ?: profile.tiktokHandle,
-                        website = customWebsite ?: profile.website,
-                        coinFlairMint = resolvedFlairMint,
-                        fanClubFlair = customFanClubFlair ?: profile.fanClubFlair
+                    var resolvedProfile = profileDeferred.await()
+                    val resolvedCoins = coinsDeferred.await()
+                    val overrides = overridesDeferred?.await()
+
+                    if (resolvedProfile != null && isCurrentUser && overrides != null) {
+                        val customFanClubFlair = overrides.fanClubFlair
+                        val resolvedFlairMint = when (customFanClubFlair) {
+                            "Highest Balance" -> {
+                                resolvedCoins.maxByOrNull { it.balanceUsd ?: it.balance.toDoubleOrNull() ?: 0.0 }?.mint
+                            }
+                            "None" -> null
+                            null -> resolvedProfile.coinFlairMint
+                            else -> customFanClubFlair
+                        }
+
+                        resolvedProfile = resolvedProfile.copy(
+                            name = overrides.customName ?: resolvedProfile.name,
+                            bio = overrides.customBio ?: resolvedProfile.bio,
+                            profilePicture = if (!overrides.customProfilePic.isNullOrBlank()) {
+                                ProfileImages(
+                                    image150 = overrides.customProfilePic,
+                                    image480 = overrides.customProfilePic,
+                                    image1000 = overrides.customProfilePic
+                                )
+                            } else resolvedProfile.profilePicture,
+                            coverPhoto = if (!overrides.customCoverPhoto.isNullOrBlank()) {
+                                ProfileImages(
+                                    image640 = overrides.customCoverPhoto,
+                                    image2000 = overrides.customCoverPhoto
+                                )
+                            } else resolvedProfile.coverPhoto,
+                            location = overrides.customLocation ?: resolvedProfile.location,
+                            twitterHandle = overrides.xHandle ?: resolvedProfile.twitterHandle,
+                            instagramHandle = overrides.instagramHandle ?: resolvedProfile.instagramHandle,
+                            tiktokHandle = overrides.tiktokHandle ?: resolvedProfile.tiktokHandle,
+                            website = overrides.website ?: resolvedProfile.website,
+                            coinFlairMint = resolvedFlairMint,
+                            fanClubFlair = customFanClubFlair ?: resolvedProfile.fanClubFlair
+                        )
+                    }
+
+                    LoadedProfileBundle(
+                        profile = resolvedProfile,
+                        tracks = tracksDeferred.await(),
+                        playlists = playlistsDeferred.await(),
+                        coins = resolvedCoins,
+                        favoriteIds = favoriteIdsDeferred.await(),
                     )
                 }
 
-                val tracksResponse = tracksDeferred.await()
-                val playlists = playlistsDeferred.await()
-
-                val favoriteIds = favoritesRepository.getFavoritePlaylist().map { it.id }.toSet()
-                val playlistItems = tracksResponse?.data?.map { track ->
+                val playlistItems = tracks.map { track ->
                     PlaylistItem(track, favoriteIds.contains(track.id))
-                } ?: emptyList()
+                }
 
                 _artistProfileState.update {
                     it.copy(
@@ -131,11 +130,11 @@ class ArtistProfileViewModel(
                         userCoins = coins
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                if (e !is kotlinx.coroutines.CancellationException) {
-                    Logger.e(e) { "ArtistProfileViewModel: Error loading profile" }
-                    _artistProfileState.update { it.copy(isLoading = false) }
-                }
+                Logger.e(e) { "ArtistProfileViewModel: Error loading profile" }
+                _artistProfileState.update { it.copy(isLoading = false) }
             }
         }
     }
@@ -156,21 +155,36 @@ class ArtistProfileViewModel(
         val artistId = profile.id
 
         viewModelScope.launch {
-            val response = if (currentlyFollowing) {
-                apiClient.unfollowUser(artistId)
-            } else {
-                apiClient.followUser(artistId)
-            }
-
-            if (response?.error == null) {
-                // Update in-memory state
-                val updatedProfile = profile.copy(
-                    doesCurrentUserFollow = !currentlyFollowing,
-                    followerCount = if (currentlyFollowing) profile.followerCount - 1 else profile.followerCount + 1
-                )
-                _artistProfileState.update {
-                    it.copy(artistProfile = updatedProfile)
+            try {
+                val succeeded = if (currentlyFollowing) {
+                    artistProfileRepository.unfollowUser(artistId)
+                } else {
+                    artistProfileRepository.followUser(artistId)
                 }
+
+                if (succeeded) {
+                    _artistProfileState.update { state ->
+                        val current = state.artistProfile
+                        if (current != null && current.id == artistId) {
+                            state.copy(
+                                artistProfile = current.copy(
+                                    doesCurrentUserFollow = !currentlyFollowing,
+                                    followerCount = (if (currentlyFollowing) {
+                                        current.followerCount - 1
+                                    } else {
+                                        current.followerCount + 1
+                                    }).coerceAtLeast(0)
+                                )
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.e(e) { "ArtistProfileViewModel: Error toggling follow for $artistId" }
             }
         }
     }
@@ -209,7 +223,7 @@ class ArtistProfileViewModel(
             artistId, name, bio, profilePicUrl, coverPhotoUrl,
             location, xHandle, instagramHandle, tiktokHandle, website, fanClubFlair
         )
-        
+
         val coins = _artistProfileState.value.userCoins
         val resolvedFlairMint = when (fanClubFlair) {
             "Highest Balance" -> {
@@ -224,14 +238,14 @@ class ArtistProfileViewModel(
             name = name,
             bio = bio ?: profile.bio,
             profilePicture = if (!profilePicUrl.isNullOrBlank()) {
-                com.rld.justlisten.datalayer.webservices.apis.authcalls.ProfileImages(
+                ProfileImages(
                     image150 = profilePicUrl,
                     image480 = profilePicUrl,
                     image1000 = profilePicUrl
                 )
             } else profile.profilePicture,
             coverPhoto = if (!coverPhotoUrl.isNullOrBlank()) {
-                com.rld.justlisten.datalayer.webservices.apis.authcalls.ProfileImages(
+                ProfileImages(
                     image640 = coverPhotoUrl,
                     image2000 = coverPhotoUrl
                 )
@@ -252,6 +266,7 @@ class ArtistProfileViewModel(
     fun onFollowersClicked() {
         val profile = _artistProfileState.value.artistProfile ?: return
         val artistId = profile.id
+        socialLoadJob?.cancel()
         _artistProfileState.update {
             it.copy(
                 showSocialSheet = true,
@@ -260,20 +275,20 @@ class ArtistProfileViewModel(
                 socialUsersList = emptyList()
             )
         }
-        viewModelScope.launch {
+        socialLoadJob = viewModelScope.launch {
             try {
-                val followers = apiClient.getUserFollowers(artistId)
+                val followers = artistProfileRepository.getUserFollowers(artistId)
                 _artistProfileState.update {
                     it.copy(
                         isSocialLoading = false,
                         socialUsersList = followers
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                if (e !is kotlinx.coroutines.CancellationException) {
-                    Logger.e(e) { "ArtistProfileViewModel: Error fetching followers" }
-                    _artistProfileState.update { it.copy(isSocialLoading = false) }
-                }
+                Logger.e(e) { "ArtistProfileViewModel: Error fetching followers" }
+                _artistProfileState.update { it.copy(isSocialLoading = false) }
             }
         }
     }
@@ -281,6 +296,7 @@ class ArtistProfileViewModel(
     fun onFollowingClicked() {
         val profile = _artistProfileState.value.artistProfile ?: return
         val artistId = profile.id
+        socialLoadJob?.cancel()
         _artistProfileState.update {
             it.copy(
                 showSocialSheet = true,
@@ -289,29 +305,31 @@ class ArtistProfileViewModel(
                 socialUsersList = emptyList()
             )
         }
-        viewModelScope.launch {
+        socialLoadJob = viewModelScope.launch {
             try {
-                val following = apiClient.getUserFollowing(artistId)
+                val following = artistProfileRepository.getUserFollowing(artistId)
                 _artistProfileState.update {
                     it.copy(
                         isSocialLoading = false,
                         socialUsersList = following
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                if (e !is kotlinx.coroutines.CancellationException) {
-                    Logger.e(e) { "ArtistProfileViewModel: Error fetching following" }
-                    _artistProfileState.update { it.copy(isSocialLoading = false) }
-                }
+                Logger.e(e) { "ArtistProfileViewModel: Error fetching following" }
+                _artistProfileState.update { it.copy(isSocialLoading = false) }
             }
         }
     }
 
     fun onDismissSocialSheet() {
+        socialLoadJob?.cancel()
         _artistProfileState.update { it.copy(showSocialSheet = false) }
     }
 
     fun onNavigateToArtist(userId: String, name: String) {
+        socialLoadJob?.cancel()
         _artistProfileState.update { it.copy(showSocialSheet = false) }
         navigate(Route.ArtistProfile(userId, name))
     }
@@ -323,33 +341,41 @@ class ArtistProfileViewModel(
             return
         }
 
-        val list = _artistProfileState.value.socialUsersList
-        val targetUserIndex = list.indexOfFirst { it.id == userId }
-        if (targetUserIndex == -1) return
-        val targetUser = list[targetUserIndex]
+        val targetUser = _artistProfileState.value.socialUsersList.firstOrNull { it.id == userId } ?: return
         val currentlyFollowing = targetUser.doesCurrentUserFollow
 
         viewModelScope.launch {
-            val response = if (currentlyFollowing) {
-                apiClient.unfollowUser(userId)
-            } else {
-                apiClient.followUser(userId)
-            }
+            try {
+                val succeeded = if (currentlyFollowing) {
+                    artistProfileRepository.unfollowUser(userId)
+                } else {
+                    artistProfileRepository.followUser(userId)
+                }
 
-            if (response?.error == null) {
-                val updatedList = list.map { user ->
-                    if (user.id == userId) {
-                        user.copy(
-                            doesCurrentUserFollow = !currentlyFollowing,
-                            followerCount = if (currentlyFollowing) user.followerCount - 1 else user.followerCount + 1
+                if (succeeded) {
+                    _artistProfileState.update { state ->
+                        state.copy(
+                            socialUsersList = state.socialUsersList.map { user ->
+                                if (user.id == userId) {
+                                    user.copy(
+                                        doesCurrentUserFollow = !currentlyFollowing,
+                                        followerCount = (if (currentlyFollowing) {
+                                            user.followerCount - 1
+                                        } else {
+                                            user.followerCount + 1
+                                        }).coerceAtLeast(0)
+                                    )
+                                } else {
+                                    user
+                                }
+                            }
                         )
-                    } else {
-                        user
                     }
                 }
-                _artistProfileState.update {
-                    it.copy(socialUsersList = updatedList)
-                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.e(e) { "ArtistProfileViewModel: Error toggling social follow for $userId" }
             }
         }
     }
@@ -357,4 +383,12 @@ class ArtistProfileViewModel(
     fun popBack() {
         popBackStack()
     }
+
+    private data class LoadedProfileBundle(
+        val profile: com.rld.justlisten.datalayer.webservices.apis.authcalls.UserProfileModel?,
+        val tracks: List<com.rld.justlisten.datalayer.models.PlayListModel>,
+        val playlists: List<com.rld.justlisten.datalayer.models.PlayListModel>,
+        val coins: List<com.rld.justlisten.datalayer.webservices.apis.authcalls.UserCoinModel>,
+        val favoriteIds: Set<String>,
+    )
 }

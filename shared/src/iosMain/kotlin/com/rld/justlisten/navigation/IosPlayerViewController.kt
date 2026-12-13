@@ -141,12 +141,12 @@ fun PlayerViewController(
                         onHeightChanged(isExpanded)
                     }
 
-                    val currentFractionState = remember(endAnchor) {
+                    val currentFractionState = remember(endAnchor, initialExpanded) {
                         derivedStateOf {
                             val fullRange = endAnchor - startAnchor
                             val currentOffset = anchoredDraggableState.offset
                             if (fullRange == 0f || currentOffset.isNaN()) {
-                                0f
+                                if (initialExpanded) 1f else 0f
                             } else {
                                 ((endAnchor - currentOffset) / fullRange).coerceIn(0f, 1f)
                             }
@@ -160,7 +160,11 @@ fun PlayerViewController(
                                 val offset = anchoredDraggableState.offset
                                 IntOffset(
                                     x = 0,
-                                    y = if (offset.isNaN()) endAnchor.toInt() else offset.toInt()
+                                    y = if (offset.isNaN()) {
+                                        if (initialExpanded) 0 else endAnchor.toInt()
+                                    } else {
+                                        offset.toInt()
+                                    }
                                 )
                             }
                             .anchoredDraggable(

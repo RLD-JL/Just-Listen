@@ -31,7 +31,7 @@ class PlayHistoryTrackerTest {
     @BeforeTest
     fun setUp() {
         scope = CoroutineScope(SupervisorJob() + testDispatcher)
-        tracker = PlayHistoryTracker(fakeLibraryRepo, fakeMusicPlayer, scope)
+        tracker = PlayHistoryTracker(fakeLibraryRepo, fakeMusicPlayer, scope, testDispatcher)
     }
 
     @AfterTest
@@ -41,40 +41,42 @@ class PlayHistoryTrackerTest {
 
     @Test
     fun testTrackPlayback_LogsCompletedAndIncrementalDuration() = runTest(testDispatcher) {
-        val songId = "test_song_123"
-        val media = MediaMetadata(
-            id = songId,
-            title = "Title",
-            artist = "Artist",
-            duration = 60000L // 60s total, threshold is 30s
-        )
+        try {
+            val songId = "test_song_123"
+            val media = MediaMetadata(
+                id = songId,
+                title = "Title",
+                artist = "Artist",
+                duration = 60000L // 60s total, threshold is 30s
+            )
 
-        // 1. Transition state to PLAYING at position 0
-        fakeMusicPlayer.updateState(PlaybackStatus.PLAYING, 0L, media)
-        testDispatcher.scheduler.runCurrent()
+            // 1. Transition state to PLAYING at position 0
+            fakeMusicPlayer.updateState(PlaybackStatus.PLAYING, 0L, media)
+            testDispatcher.scheduler.runCurrent()
 
-        // Wait 1.5 seconds (PlayHistoryTracker loops inside PLAYING state with 1-second delays)
-        testDispatcher.scheduler.apply {
-            advanceTimeBy(1500)
-            runCurrent()
+            // Wait 1.5 seconds (PlayHistoryTracker loops inside PLAYING state with 1-second delays)
+            testDispatcher.scheduler.apply {
+                advanceTimeBy(1500)
+                runCurrent()
+            }
+
+            // 2. Pause playback (total duration accumulated is ~1 second)
+            fakeMusicPlayer.updateState(PlaybackStatus.PAUSED, 1000L, media)
+            testDispatcher.scheduler.runCurrent()
+
+            // 3. Clear/stop session to flush duration logs
+            fakeMusicPlayer.updateState(PlaybackStatus.IDLE, 0L, null)
+            testDispatcher.scheduler.runCurrent()
+
+            // Assert no completed play since we only played ~1 second (less than 30s threshold)
+            assertEquals(0, fakeLibraryRepo.completedPlays.size)
+            // Assert duration is logged as 1 second
+            assertEquals(1, fakeLibraryRepo.durationLogs.size)
+            assertEquals(1L, fakeLibraryRepo.durationLogs[songId])
+        } finally {
+            // Always cancel the tracker scope to stop the background delay loop and prevent test hang
+            scope.cancel()
         }
-
-        // 2. Pause playback (total duration accumulated is ~1 second)
-        fakeMusicPlayer.updateState(PlaybackStatus.PAUSED, 1000L, media)
-        testDispatcher.scheduler.runCurrent()
-
-        // 3. Clear/stop session to flush duration logs
-        fakeMusicPlayer.updateState(PlaybackStatus.IDLE, 0L, null)
-        testDispatcher.scheduler.runCurrent()
-
-        // Assert no completed play since we only played ~1 second (less than 30s threshold)
-        assertEquals(0, fakeLibraryRepo.completedPlays.size)
-        // Assert duration is logged as 1 second
-        assertEquals(1, fakeLibraryRepo.durationLogs.size)
-        assertEquals(1L, fakeLibraryRepo.durationLogs[songId])
-
-        // Cancel the tracker scope to stop the background delay loop and prevent test hang
-        scope.cancel()
     }
 
     @Test

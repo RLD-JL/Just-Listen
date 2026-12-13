@@ -1,6 +1,7 @@
 package com.rld.justlisten.datalayer.webservices.apis.writecalls
 
 import com.rld.justlisten.datalayer.webservices.ApiClient
+import io.ktor.http.encodeURLPathPart
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -24,11 +25,11 @@ data class PlaylistCreateResponse(
 )
 
 suspend fun ApiClient.favoriteTrack(trackId: String): FavoriteResponse? {
-    return postResponse("/tracks/$trackId/favorites")
+    return postResponse("/tracks/${trackId.encodeURLPathPart()}/favorites")
 }
 
 suspend fun ApiClient.unfavoriteTrack(trackId: String): FavoriteResponse? {
-    return deleteResponse("/tracks/$trackId/favorites")
+    return deleteResponse("/tracks/${trackId.encodeURLPathPart()}/favorites")
 }
 
 suspend fun ApiClient.createPlaylist(
@@ -43,27 +44,27 @@ suspend fun ApiClient.createPlaylist(
 }
 
 suspend fun ApiClient.followUser(userId: String): FavoriteResponse? {
-    return postResponse("/users/$userId/follow")
+    return postResponse("/users/${userId.encodeURLPathPart()}/follow")
 }
 
 suspend fun ApiClient.unfollowUser(userId: String): FavoriteResponse? {
-    return deleteResponse("/users/$userId/follow")
+    return deleteResponse("/users/${userId.encodeURLPathPart()}/follow")
 }
 
 suspend fun ApiClient.repostTrack(trackId: String): FavoriteResponse? {
-    return postResponse("/tracks/$trackId/reposts")
+    return postResponse("/tracks/${trackId.encodeURLPathPart()}/reposts")
 }
 
 suspend fun ApiClient.unrepostTrack(trackId: String): FavoriteResponse? {
-    return deleteResponse("/tracks/$trackId/reposts")
+    return deleteResponse("/tracks/${trackId.encodeURLPathPart()}/reposts")
 }
 
 suspend fun ApiClient.repostPlaylist(playlistId: String): FavoriteResponse? {
-    return postResponse("/playlists/$playlistId/reposts")
+    return postResponse("/playlists/${playlistId.encodeURLPathPart()}/reposts")
 }
 
 suspend fun ApiClient.unrepostPlaylist(playlistId: String): FavoriteResponse? {
-    return deleteResponse("/playlists/$playlistId/reposts")
+    return deleteResponse("/playlists/${playlistId.encodeURLPathPart()}/reposts")
 }
 
 @Serializable
@@ -83,13 +84,13 @@ suspend fun ApiClient.updatePlaylistSongs(
 ): FavoriteResponse? {
     val timestamp = kotlin.time.Clock.System.now().epochSeconds.toInt()
     val contents = songList.map { PlaylistAddedTimestamp(it, timestamp) }
-    return putResponse("/playlists/$playlistId", UpdatePlaylistPayload(contents))
+    return putResponse("/playlists/${playlistId.encodeURLPathPart()}", UpdatePlaylistPayload(contents))
 }
 
 suspend fun ApiClient.deletePlaylist(
     playlistId: String
 ): FavoriteResponse? {
-    return deleteResponse("/playlists/$playlistId")
+    return deleteResponse("/playlists/${playlistId.encodeURLPathPart()}")
 }
 
 @Serializable
@@ -103,6 +104,6 @@ suspend fun ApiClient.updatePlaylistDetails(
     name: String,
     description: String?
 ): FavoriteResponse? {
-    return putResponse("/playlists/$playlistId", UpdatePlaylistDetailsPayload(name, description))
+    return putResponse("/playlists/${playlistId.encodeURLPathPart()}", UpdatePlaylistDetailsPayload(name, description))
 }
 

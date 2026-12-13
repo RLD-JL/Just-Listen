@@ -255,7 +255,8 @@ fun TrackCard(
                     val painter = rememberAsyncImagePainter(
                         model = remember(song.artworkUrl, song.lowResArtworkUrl, context) {
                             ImageRequest.Builder(context)
-                                .data(song.artworkUrl ?: song.lowResArtworkUrl ?: "")
+                                .data(song.lowResArtworkUrl ?: song.artworkUrl ?: "")
+                                .size(150, 150)
                                 .memoryCachePolicy(CachePolicy.ENABLED)
                                 .diskCachePolicy(CachePolicy.ENABLED)
                                 .build()

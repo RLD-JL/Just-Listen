@@ -40,6 +40,8 @@ data class PlayListModel(
     @SerialName("user") val user: UserModel = UserModel(),
     @SerialName("is_playlist") val isPlaylist: Boolean = false,
     @SerialName("is_streamable") val isStreamable: Boolean = false,
+    @SerialName("is_downloadable") val isDownloadable: Boolean = false,
+    @SerialName("is_download_gated") val isDownloadGated: Boolean = false,
     @SerialName("repost_count") val repostCount: Int = 0,
     @SerialName("favorite_count") val favoriteCount: Int = 0,
     @SerialName("has_current_user_reposted") val hasCurrentUserReposted: Boolean = false,
@@ -53,4 +55,11 @@ data class PlayListModel(
     @SerialName("duration") val duration: Int = 0,
     @SerialName("release_date") val releaseDate: String? = null,
     @SerialName("followee_reposts") val followeeReposts: List<RepostModel> = emptyList()
-)
+) {
+    /**
+     * True only when the artist explicitly enabled open downloads on Audius
+     * without additional download gating conditions.
+     */
+    val canDownloadOffline: Boolean
+        get() = isDownloadable && !isDownloadGated
+}

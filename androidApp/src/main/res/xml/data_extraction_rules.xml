@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="offline_media" />
+        <exclude domain="sharedpref" path="offline_crypto_prefs.xml" />
+        <exclude domain="sharedpref" path="secure_prefs.xml" />
+        <exclude domain="database" path="Local.db" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="offline_media" />
+        <exclude domain="sharedpref" path="offline_crypto_prefs.xml" />
+        <exclude domain="sharedpref" path="secure_prefs.xml" />
+        <exclude domain="database" path="Local.db" />
+    </device-transfer>
+</data-extraction-rules>

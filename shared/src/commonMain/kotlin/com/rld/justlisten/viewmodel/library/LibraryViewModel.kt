@@ -7,13 +7,15 @@ import com.rld.justlisten.navigation.Route
 import com.rld.justlisten.viewmodel.BaseScreenViewModel
 import com.rld.justlisten.viewmodel.screens.library.LibraryState
 import com.rld.justlisten.viewmodel.screens.playlist.PlaylistItem
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 
 class LibraryViewModel(
@@ -25,6 +27,11 @@ class LibraryViewModel(
 
     private val _libraryState = MutableStateFlow(LibraryState(isLoading = true))
     val libraryState: StateFlow<LibraryState> = _libraryState.asStateFlow()
+
+    private var libraryLoadJob: Job? = null
+    private var statsLoadJob: Job? = null
+    private var loadMoreMostPlayedJob: Job? = null
+    private var loadMoreRecentJob: Job? = null
 
     init {
         loadLibraryData()
@@ -58,38 +65,39 @@ class LibraryViewModel(
         }
     }
 
-    private fun loadPlayHistoryAndStats() {
-        viewModelScope.launch {
-            try {
-                val data = withContext(Dispatchers.IO) {
+    private suspend fun fetchPlayHistoryStats(): PlayHistoryData {
+        val recent = libraryRepository.getRecentSongs(20).map { PlaylistItem(it, it.isFavorite) }
+        val mostPlayed = libraryRepository.getMostPlayedSongsFromHistory(20, 0)
+            .map { PlaylistItem(it, it.isFavorite) }
+        val totalPlays = libraryRepository.getTotalPlays().toInt()
+        val uniquePlays = libraryRepository.getUniquePlays().toInt()
+        val totalDurationSeconds = libraryRepository.getTotalDurationPlayed()
+        val hoursPlayed = ((totalDurationSeconds / 3600.0) * 10).toInt() / 10.0
+        val topArtistGroup = libraryRepository.getTopArtistFromHistory()
+        val topArtistName = topArtistGroup?.first?.username ?: ""
+        val topArtistPlays = topArtistGroup?.second?.toInt() ?: 0
+        val topArtistDurationSec = topArtistGroup?.third ?: 0L
+        val topArtistHours = ((topArtistDurationSec / 3600.0) * 10).toInt() / 10.0
+        val timeCapsule = libraryRepository.getTimeCapsuleSongs(20).map { PlaylistItem(it, it.isFavorite) }
 
-                    val recent = libraryRepository.getRecentSongs(20).map { PlaylistItem(it, it.isFavorite) }
-                    val mostPlayed = libraryRepository.getMostPlayedSongsFromHistory(20, 0)
-                        .map { PlaylistItem(it, it.isFavorite) }
-                    val totalPlays = libraryRepository.getTotalPlays().toInt()
-                    val uniquePlays = libraryRepository.getUniquePlays().toInt()
-                    val totalDurationSeconds = libraryRepository.getTotalDurationPlayed()
-                    val hoursPlayed = ((totalDurationSeconds / 3600.0) * 10).toInt() / 10.0
-                    val topArtistGroup = libraryRepository.getTopArtistFromHistory()
-                    val topArtistName = topArtistGroup?.first?.username ?: ""
-                    val topArtistPlays = topArtistGroup?.second?.toInt() ?: 0
-                    val topArtistDurationSec = topArtistGroup?.third ?: 0L
-                    val topArtistHours = ((topArtistDurationSec / 3600.0) * 10).toInt() / 10.0
-                    val timeCapsule = libraryRepository.getTimeCapsuleSongs(20).map { PlaylistItem(it, it.isFavorite) }
-                    
-                    PlayHistoryData(
-                        recent = recent,
-                        mostPlayed = mostPlayed,
-                        totalPlays = totalPlays,
-                        uniquePlays = uniquePlays,
-                        hoursPlayed = hoursPlayed,
-                        topArtistName = topArtistName,
-                        topArtistPlays = topArtistPlays,
-                        topArtistHours = topArtistHours,
-                        timeCapsule = timeCapsule
-                    )
-                }
-                
+        return PlayHistoryData(
+            recent = recent,
+            mostPlayed = mostPlayed,
+            totalPlays = totalPlays,
+            uniquePlays = uniquePlays,
+            hoursPlayed = hoursPlayed,
+            topArtistName = topArtistName,
+            topArtistPlays = topArtistPlays,
+            topArtistHours = topArtistHours,
+            timeCapsule = timeCapsule
+        )
+    }
+
+    private fun loadPlayHistoryAndStats() {
+        statsLoadJob?.cancel()
+        statsLoadJob = viewModelScope.launch {
+            try {
+                val data = withContext(Dispatchers.IO) { fetchPlayHistoryStats() }
                 _libraryState.update {
                     it.copy(
                         recentSongsItems = data.recent,
@@ -104,6 +112,8 @@ class LibraryViewModel(
                         lastMostPlayedIndexReached = data.mostPlayed.size < 20
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 e.printStackTrace()
             }
@@ -111,57 +121,39 @@ class LibraryViewModel(
     }
 
     private fun loadLibraryData() {
-        viewModelScope.launch {
+        libraryLoadJob?.cancel()
+        libraryLoadJob = viewModelScope.launch {
             try {
                 val data = withContext(Dispatchers.IO) {
-                    val recent = libraryRepository.getRecentSongs(20).map { PlaylistItem(it, it.isFavorite) }
+                    val stats = fetchPlayHistoryStats()
                     val favorites = favoritesRepository.getFavoritePlaylist().map { PlaylistItem(it, it.isFavorite) }
-                    val mostPlayed = libraryRepository.getMostPlayedSongsFromHistory(20, 0)
-                        .map { PlaylistItem(it, it.isFavorite) }
                     val playlistsCreated = libraryRepository.getAddPlaylist()
-                    val totalPlays = libraryRepository.getTotalPlays().toInt()
-                    val uniquePlays = libraryRepository.getUniquePlays().toInt()
-                    val totalDurationSeconds = libraryRepository.getTotalDurationPlayed()
-                    val hoursPlayed = ((totalDurationSeconds / 3600.0) * 10).toInt() / 10.0
-                    val topArtistGroup = libraryRepository.getTopArtistFromHistory()
-                    val topArtistName = topArtistGroup?.first?.username ?: ""
-                    val topArtistPlays = topArtistGroup?.second?.toInt() ?: 0
-                    val topArtistDurationSec = topArtistGroup?.third ?: 0L
-                    val topArtistHours = ((topArtistDurationSec / 3600.0) * 10).toInt() / 10.0
-                    val timeCapsule = libraryRepository.getTimeCapsuleSongs(20).map { PlaylistItem(it, it.isFavorite) }
-
                     LibraryData(
-                        recent = recent,
+                        stats = stats,
                         favorites = favorites,
-                        mostPlayed = mostPlayed,
                         playlistsCreated = playlistsCreated,
-                        totalPlays = totalPlays,
-                        uniquePlays = uniquePlays,
-                        hoursPlayed = hoursPlayed,
-                        topArtistName = topArtistName,
-                        topArtistPlays = topArtistPlays,
-                        topArtistHours = topArtistHours,
-                        timeCapsule = timeCapsule
                     )
                 }
 
                 _libraryState.update {
                     it.copy(
                         isLoading = false,
-                        recentSongsItems = data.recent,
+                        recentSongsItems = data.stats.recent,
                         favoritePlaylistItems = data.favorites,
-                        mostPlayedSongs = data.mostPlayed,
+                        mostPlayedSongs = data.stats.mostPlayed,
                         playlistsCreated = data.playlistsCreated,
-                        timeCapsuleSongs = data.timeCapsule,
-                        totalPlays = data.totalPlays,
-                        uniquePlays = data.uniquePlays,
-                        hoursPlayed = data.hoursPlayed,
-                        topArtistName = data.topArtistName,
-                        topArtistPlays = data.topArtistPlays,
-                        topArtistHours = data.topArtistHours,
-                        lastMostPlayedIndexReached = data.mostPlayed.size < 20
+                        timeCapsuleSongs = data.stats.timeCapsule,
+                        totalPlays = data.stats.totalPlays,
+                        uniquePlays = data.stats.uniquePlays,
+                        hoursPlayed = data.stats.hoursPlayed,
+                        topArtistName = data.stats.topArtistName,
+                        topArtistPlays = data.stats.topArtistPlays,
+                        topArtistHours = data.stats.topArtistHours,
+                        lastMostPlayedIndexReached = data.stats.mostPlayed.size < 20
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _libraryState.update { it.copy(isLoading = false) }
             }
@@ -169,10 +161,13 @@ class LibraryViewModel(
     }
 
     fun loadMoreMostPlayedSongs(currentCount: Int) {
-        viewModelScope.launch {
+        if (loadMoreMostPlayedJob?.isActive == true || _libraryState.value.lastMostPlayedIndexReached) return
+        loadMoreMostPlayedJob = viewModelScope.launch {
             try {
-                val morePlayed = libraryRepository.getMostPlayedSongsFromHistory(20, currentCount.toLong())
-                    .map { PlaylistItem(it, it.isFavorite) }
+                val morePlayed = withContext(Dispatchers.IO) {
+                    libraryRepository.getMostPlayedSongsFromHistory(20, currentCount.toLong())
+                        .map { PlaylistItem(it, it.isFavorite) }
+                }
                 if (morePlayed.isEmpty()) {
                     _libraryState.update { it.copy(lastMostPlayedIndexReached = true) }
                 } else {
@@ -184,6 +179,8 @@ class LibraryViewModel(
                         )
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // Ignore pagination load errors
             }
@@ -292,13 +289,22 @@ class LibraryViewModel(
     }
 
     fun loadMoreRecentSongs(currentCount: Int) {
-        viewModelScope.launch {
-            val recent = libraryRepository.getRecentSongs((currentCount + 20).toLong())
-                .map { PlaylistItem(it, it.isFavorite) }
-            if (recent.size == _libraryState.value.recentSongsItems.size) {
-                _libraryState.update { it.copy(lastIndexReached = true) }
-            } else {
-                _libraryState.update { it.copy(recentSongsItems = recent) }
+        if (loadMoreRecentJob?.isActive == true || _libraryState.value.lastIndexReached) return
+        loadMoreRecentJob = viewModelScope.launch {
+            try {
+                val recent = withContext(Dispatchers.IO) {
+                    libraryRepository.getRecentSongs((currentCount + 20).toLong())
+                        .map { PlaylistItem(it, it.isFavorite) }
+                }
+                if (recent.size == _libraryState.value.recentSongsItems.size) {
+                    _libraryState.update { it.copy(lastIndexReached = true) }
+                } else {
+                    _libraryState.update { it.copy(recentSongsItems = recent) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Ignore pagination load errors
             }
         }
     }
@@ -308,20 +314,52 @@ class LibraryViewModel(
             navigate(Route.ArtistProfile(artistId, artistName))
         }
     }
+
+    fun addTracksToPlaylist(
+        playlistName: String,
+        tracks: List<PlaylistItem>,
+        createNewPlaylist: Boolean = false
+    ) {
+        val trimmedName = playlistName.trim()
+        if (trimmedName.isBlank() || tracks.isEmpty()) return
+        viewModelScope.launch {
+            libraryRepository.saveTrackMetadata(tracks.map { it._data }, trimmedName)
+            val existing = libraryRepository.getAddPlaylist()
+                .firstOrNull { it.playlistName == trimmedName }
+            val incomingIds = tracks.map { it.id }.distinct()
+            if (existing != null && !createNewPlaylist) {
+                val mergedSongs = (existing.songsList.orEmpty() + incomingIds).distinct()
+                libraryRepository.updatePlaylistSongs(
+                    playlistName = existing.playlistName,
+                    playlistDescription = existing.playlistDescription,
+                    songList = mergedSongs,
+                    isRemote = existing.isRemote,
+                    isPrivate = existing.isPrivate,
+                    playlistId = existing.playlistId
+                )
+            } else {
+                val mergedSongs = if (existing != null) {
+                    (existing.songsList.orEmpty() + incomingIds).distinct()
+                } else {
+                    incomingIds
+                }
+                libraryRepository.updatePlaylistSongs(
+                    playlistName = trimmedName,
+                    playlistDescription = existing?.playlistDescription ?: "Local music playlist",
+                    songList = mergedSongs,
+                    isRemote = existing?.isRemote ?: false,
+                    isPrivate = existing?.isPrivate ?: true,
+                    playlistId = existing?.playlistId
+                )
+            }
+        }
+    }
 }
 
 private data class LibraryData(
-    val recent: List<PlaylistItem>,
+    val stats: PlayHistoryData,
     val favorites: List<PlaylistItem>,
-    val mostPlayed: List<PlaylistItem>,
     val playlistsCreated: List<com.rld.justlisten.database.addplaylistscreen.AddPlaylist>,
-    val totalPlays: Int,
-    val uniquePlays: Int,
-    val hoursPlayed: Double,
-    val topArtistName: String,
-    val topArtistPlays: Int,
-    val topArtistHours: Double,
-    val timeCapsule: List<PlaylistItem>
 )
 
 private data class PlayHistoryData(

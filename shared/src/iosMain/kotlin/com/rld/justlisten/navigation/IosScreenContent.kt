@@ -36,6 +36,18 @@ internal fun IosScreenContent(route: Route, navController: NavHostController) {
         Route.ArtistDashboard -> ArtistDashboardScreenHost(navController)
         Route.CustomTheme -> CustomThemeScreenHost(navController)
         Route.MusicInsights -> MusicInsightsScreenHost(navController)
-        Route.Onboarding -> Unit
+        Route.Onboarding -> {
+            val viewModel: com.rld.justlisten.viewmodel.settings.SettingsViewModel =
+                org.koin.compose.koinInject()
+            com.rld.justlisten.ui.onboardingscreen.OnboardingScreen(
+                onProceedAsGuest = {
+                    viewModel.completeOnboarding()
+                },
+                onAuthenticatePressed = {
+                    val redirectUri = "justlisten://oauth/callback"
+                    viewModel.getAuthUrl(redirectUri)
+                }
+            )
+        }
     }
 }

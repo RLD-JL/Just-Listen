@@ -283,6 +283,18 @@ class SyncRepositoryIntegrationTest {
             driver.execute(null, """CREATE TABLE SyncQueue (id INTEGER PRIMARY KEY AUTOINCREMENT,
                 actionType TEXT NOT NULL, targetId TEXT NOT NULL, payload TEXT,
                 errorMessage TEXT, retryCount INTEGER NOT NULL DEFAULT 0)""", 0)
+            driver.execute(null, """CREATE TABLE SettingsInfo (id INTEGER PRIMARY KEY NOT NULL DEFAULT 1,
+                hasNavigationSupportOn INTEGER NOT NULL DEFAULT 1, isDarkThemeOn INTEGER NOT NULL DEFAULT 1,
+                palletColor TEXT NOT NULL DEFAULT 'Blue', customPrimary TEXT, customSecondary TEXT,
+                customBackground TEXT, customSurface TEXT, isFirstLaunch INTEGER NOT NULL DEFAULT 1,
+                isOngoingStreamEnabled INTEGER NOT NULL DEFAULT 1, isEqEnabled INTEGER NOT NULL DEFAULT 0,
+                eqPreset TEXT NOT NULL DEFAULT 'Flat', eqBands TEXT NOT NULL DEFAULT '')""", 0)
+            driver.execute(null, """CREATE TABLE Library (id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL,
+                user TEXT NOT NULL, songIconList TEXT NOT NULL, favoriteSong INTEGER NOT NULL DEFAULT 0,
+                recentPlayed INTEGER NOT NULL DEFAULT 0, artistId TEXT NOT NULL DEFAULT '')""", 0)
+            driver.execute(null, """CREATE TABLE PlayHistory (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                songId TEXT NOT NULL, playedAt INTEGER NOT NULL, durationPlayed INTEGER NOT NULL DEFAULT 0,
+                completed INTEGER NOT NULL DEFAULT 0)""", 0)
             driver.execute(null, """INSERT INTO SyncQueue(actionType,targetId,payload)
                 VALUES ('UNFAVORITE','track',NULL),('PLAYLIST_UPDATE','playlist','original-payload')""", 0)
             LocalDb.Schema.migrate(driver, 14, LocalDb.Schema.version)

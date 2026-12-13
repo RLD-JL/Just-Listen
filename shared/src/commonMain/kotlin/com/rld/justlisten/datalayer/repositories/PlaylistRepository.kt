@@ -9,6 +9,7 @@ import com.rld.justlisten.datalayer.localdb.libraryscreen.getTimeCapsuleSongs
 import com.rld.justlisten.datalayer.models.PlayListModel
 import com.rld.justlisten.datalayer.webservices.ApiClient
 import com.rld.justlisten.datalayer.webservices.apis.playlistcalls.fetchPlaylist
+import com.rld.justlisten.datalayer.webservices.apis.playlistcalls.fetchPlaylistDetails
 import com.rld.justlisten.datalayer.webservices.apis.playlistcalls.getTracks
 import com.rld.justlisten.datalayer.webservices.apis.writecalls.repostTrack
 import com.rld.justlisten.datalayer.webservices.apis.writecalls.unrepostTrack
@@ -33,13 +34,15 @@ interface PlaylistRepository {
         playListEnum: PlayListEnum,
         playlistId: String = "DOPRl",
         songsList: List<String> = emptyList(),
-        queryPlaylist: String = "Rock"
+        queryPlaylist: String = "Rock",
+        offset: Int = 0
     ): List<PlaylistItem>
 
-    suspend fun getTracks(limit: Int, category: String, timeRange: String): List<TrackItem>
+    suspend fun getTracks(limit: Int, category: String, timeRange: String, offset: Int = 0): List<TrackItem>
     
     fun getSongWithId(songId: String): PlayListModel?
     suspend fun fetchTrackDetails(trackId: String): PlayListModel?
+    suspend fun fetchPlaylistDetails(playlistId: String): PlayListModel? = null
 
     fun isTrackReposted(id: String): Boolean
     fun setTrackReposted(id: String, reposted: Boolean)
@@ -94,7 +97,7 @@ class PlaylistRepositoryImpl(
             } else {
                 false
             }
-        }.getOrElse { false }
+        }.getOrElse { if (it is CancellationException) throw it else false }
     }
 
     override suspend fun unrepostTrack(trackId: String): Boolean {
@@ -106,7 +109,7 @@ class PlaylistRepositoryImpl(
             } else {
                 false
             }
-        }.getOrElse { false }
+        }.getOrElse { if (it is CancellationException) throw it else false }
     }
 
     override suspend fun repostPlaylist(playlistId: String): Boolean {
@@ -118,7 +121,7 @@ class PlaylistRepositoryImpl(
             } else {
                 false
             }
-        }.getOrElse { false }
+        }.getOrElse { if (it is CancellationException) throw it else false }
     }
 
     override suspend fun unrepostPlaylist(playlistId: String): Boolean {
@@ -130,7 +133,7 @@ class PlaylistRepositoryImpl(
             } else {
                 false
             }
-        }.getOrElse { false }
+        }.getOrElse { if (it is CancellationException) throw it else false }
     }
 
     override suspend fun getPlaylist(
@@ -138,12 +141,17 @@ class PlaylistRepositoryImpl(
         playListEnum: PlayListEnum,
         playlistId: String,
         songsList: List<String>,
-        queryPlaylist: String
+        queryPlaylist: String,
+        offset: Int
     ): List<PlaylistItem> {
         val favoriteIds = withContext(Dispatchers.IO) { localDb.libraryQueries.getFavoriteIds().executeAsList().toSet() }
         return runCatching {
             when (playListEnum) {
-                PlayListEnum.TOP_PLAYLIST -> webservices.fetchPlaylist(index, PlayListEnum.TOP_PLAYLIST)?.data?.map { playlistModel ->
+                PlayListEnum.TOP_PLAYLIST -> webservices.fetchPlaylist(
+                    index,
+                    PlayListEnum.TOP_PLAYLIST,
+                    offset = offset
+                )?.data?.map { playlistModel ->
                     if (playlistModel.hasCurrentUserReposted) {
                         setTrackReposted(playlistModel.id, true)
                     }
@@ -155,7 +163,8 @@ class PlaylistRepositoryImpl(
                 PlayListEnum.REMIX -> webservices.fetchPlaylist(
                     index,
                     PlayListEnum.REMIX,
-                    queryPlaylist = queryPlaylist
+                    queryPlaylist = queryPlaylist,
+                    offset = offset
                 )?.data?.map { playlistModel ->
                     if (playlistModel.hasCurrentUserReposted) {
                         setTrackReposted(playlistModel.id, true)
@@ -183,7 +192,8 @@ class PlaylistRepositoryImpl(
                 PlayListEnum.HOT -> webservices.fetchPlaylist(
                     index,
                     PlayListEnum.HOT,
-                    queryPlaylist = queryPlaylist
+                    queryPlaylist = queryPlaylist,
+                    offset = offset
                 )?.data?.map { playlistModel ->
                     if (playlistModel.hasCurrentUserReposted) {
                         setTrackReposted(playlistModel.id, true)
@@ -206,11 +216,22 @@ class PlaylistRepositoryImpl(
                 }
 
                 PlayListEnum.CREATED_BY_USER -> {
-                    withContext(Dispatchers.IO) { localDb.getCustomPlaylistSongs(songsList) }.map { playlistModel ->
+                    val tracks = withContext(Dispatchers.IO) {
+                        if (songsList.isEmpty()) {
+                            emptyList()
+                        } else {
+                            val tracksById = songsList.distinct()
+                                .chunked(SQLITE_BIND_CHUNK_SIZE)
+                                .flatMap { chunk -> localDb.getCustomPlaylistSongs(chunk) }
+                                .associateBy { it.id }
+                            songsList.mapNotNull { id -> tracksById[id] }
+                        }
+                    }
+                    tracks.map { playlistModel ->
                         val isFavorite = favoriteIds.contains(playlistModel.id)
                         val isReposted = playlistModel.hasCurrentUserReposted || isTrackReposted(playlistModel.id)
                         PlaylistItem(playlistModel, isFavorite = isFavorite, isReposted = isReposted)
-                    }.toList()
+                    }
                 }
 
                 PlayListEnum.TIME_CAPSULE -> {
@@ -227,11 +248,12 @@ class PlaylistRepositoryImpl(
     override suspend fun getTracks(
         limit: Int,
         category: String,
-        timeRange: String
+        timeRange: String,
+        offset: Int
     ): List<TrackItem> {
         val favoriteIds = withContext(Dispatchers.IO) { localDb.libraryQueries.getFavoriteIds().executeAsList().toSet() }
         return runCatching {
-            webservices.getTracks(limit, category, timeRange)?.data?.map { playlistModel ->
+            webservices.getTracks(limit, category, timeRange, offset)?.data?.map { playlistModel ->
                 if (playlistModel.hasCurrentUserReposted) {
                     setTrackReposted(playlistModel.id, true)
                 }
@@ -250,5 +272,15 @@ class PlaylistRepositoryImpl(
         return runCatching {
             webservices.getTrackDetails(trackId)
         }.getOrElse { if (it is CancellationException) throw it else null }
+    }
+
+    override suspend fun fetchPlaylistDetails(playlistId: String): PlayListModel? {
+        return runCatching {
+            webservices.fetchPlaylistDetails(playlistId)
+        }.getOrElse { if (it is CancellationException) throw it else null }
+    }
+
+    private companion object {
+        const val SQLITE_BIND_CHUNK_SIZE = 500
     }
 }

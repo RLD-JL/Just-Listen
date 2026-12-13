@@ -91,6 +91,10 @@ final class AppNavigationCoordinator {
     let searchCoordinator = TabNavigationCoordinator()
     let settingsCoordinator = TabNavigationCoordinator()
 
+    func activateTab(for tab: AppTab) {
+        selectedTab = tab
+    }
+
     func activateTab(for route: Route) {
         if route is Route.Library {
             selectedTab = .library
@@ -102,6 +106,16 @@ final class AppNavigationCoordinator {
             selectedTab = .search
         } else if route is Route.Settings {
             selectedTab = .settings
+        }
+    }
+
+    func currentTabCoordinator() -> TabNavigationCoordinator {
+        switch selectedTab {
+        case .playlists: return playlistsCoordinator
+        case .library: return libraryCoordinator
+        case .feed: return feedCoordinator
+        case .search: return searchCoordinator
+        case .settings: return settingsCoordinator
         }
     }
 }

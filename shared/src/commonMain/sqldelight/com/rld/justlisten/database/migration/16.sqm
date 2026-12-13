@@ -1,0 +1,57 @@
+-- SettingsInfo columns for crossfade, volume normalization, Wi-Fi controls, and playback speed
+ALTER TABLE SettingsInfo ADD COLUMN isCrossfadeEnabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE SettingsInfo ADD COLUMN crossfadeDurationSeconds INTEGER NOT NULL DEFAULT 5;
+ALTER TABLE SettingsInfo ADD COLUMN crossfadeStyle TEXT NOT NULL DEFAULT 'Smooth Blend';
+ALTER TABLE SettingsInfo ADD COLUMN isVolumeNormalizationEnabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE SettingsInfo ADD COLUMN wifiOnlyPreload INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE SettingsInfo ADD COLUMN wifiOnlyDownload INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE SettingsInfo ADD COLUMN playbackSpeed REAL NOT NULL DEFAULT 1.0;
+
+-- SyncQueue dead-letter & user-scoped index (retryCount already exists since 4.sqm)
+ALTER TABLE SyncQueue ADD COLUMN lastError TEXT;
+ALTER TABLE SyncQueue ADD COLUMN status TEXT NOT NULL DEFAULT 'PENDING';
+CREATE INDEX IF NOT EXISTS idx_syncqueue_user ON SyncQueue(userId, status, id);
+
+-- Missing PlayHistory & Library indexes for upgraded databases
+CREATE INDEX IF NOT EXISTS idx_playhistory_songid ON PlayHistory(songId);
+CREATE INDEX IF NOT EXISTS idx_playhistory_completed ON PlayHistory(songId, completed);
+CREATE INDEX IF NOT EXISTS idx_library_favoriteSong ON Library(favoriteSong);
+CREATE INDEX IF NOT EXISTS idx_library_recentPlayed ON Library(recentPlayed);
+
+-- Persisted playback session (singleton row)
+CREATE TABLE IF NOT EXISTS PlaybackSession (
+    id INTEGER PRIMARY KEY NOT NULL DEFAULT 1,
+    queueJson TEXT NOT NULL,
+    currentIndex INTEGER NOT NULL DEFAULT 0,
+    positionMs INTEGER NOT NULL DEFAULT 0,
+    isShuffleEnabled INTEGER NOT NULL DEFAULT 0,
+    repeatMode TEXT NOT NULL DEFAULT 'NONE',
+    playbackSpeed REAL NOT NULL DEFAULT 1.0,
+    updatedAt INTEGER NOT NULL DEFAULT 0
+);
+
+-- Offline encrypted tracks metadata
+CREATE TABLE IF NOT EXISTS OfflineTrack (
+    trackId TEXT PRIMARY KEY NOT NULL,
+    hashedFileName TEXT NOT NULL,
+    fileSizeBytes INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'QUEUED',
+    downloadedAt INTEGER NOT NULL DEFAULT 0,
+    trackJson TEXT NOT NULL,
+    keyVersion INTEGER NOT NULL DEFAULT 1,
+    playlistId TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_offlinetrack_status ON OfflineTrack(status);
+
+-- Smart playlist rules
+CREATE TABLE IF NOT EXISTS SmartPlaylistRule (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    ruleType TEXT NOT NULL,
+    minPlayCount INTEGER NOT NULL DEFAULT 0,
+    favoritesOnly INTEGER NOT NULL DEFAULT 0,
+    recentDays INTEGER NOT NULL DEFAULT 0,
+    genreFilter TEXT NOT NULL DEFAULT '',
+    maxTracks INTEGER NOT NULL DEFAULT 50,
+    createdAt INTEGER NOT NULL DEFAULT 0
+);

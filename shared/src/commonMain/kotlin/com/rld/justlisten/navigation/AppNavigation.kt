@@ -1,6 +1,7 @@
 package com.rld.justlisten.navigation
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
@@ -15,23 +16,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.fillMaxSize
-
-
-private fun androidx.navigation.NavBackStackEntry.getTabIndex(): Int {
-    val dest = destination
-    return when {
-        dest.hasRoute<Route.Playlist>() -> 0
-        dest.hasRoute<Route.Library>() -> 1
-        dest.hasRoute<Route.AddPlaylist>() -> 1
-        dest.hasRoute<Route.MusicInsights>() -> 1
-        dest.hasRoute<Route.Feed>() -> 2
-        dest.hasRoute<Route.Search>() -> 3
-        dest.hasRoute<Route.Support>() -> 4
-        dest.hasRoute<Route.Settings>() -> 5
-        dest.hasRoute<Route.CustomTheme>() -> 5
-        else -> -1
-    }
-}
 
 /**
  * Main navigation graph for the app.
@@ -66,6 +50,31 @@ fun AppNavigation(
                         val imported = com.rld.justlisten.util.PlaylistShareUtils.importPlaylist(data)
                         if (imported != null) {
                             activeImportPlaylistState.value = imported
+                        }
+                    }
+                } else if (hostPath == "playlist/share") {
+                    val playlistId = params["id"]
+                    if (!playlistId.isNullOrBlank()) {
+                        launch {
+                            val details = runCatching {
+                                playlistRepository.fetchPlaylistDetails(playlistId)
+                            }.getOrNull()
+                            val icon = details?.songImgList?.songImageURL480px.orEmpty()
+                                .ifBlank { details?.songImgList?.songImageURL150px.orEmpty() }
+                            val title = details?.playlistTitle.orEmpty()
+                                .ifBlank { details?.title.orEmpty() }
+                                .ifBlank { "Shared Playlist" }
+                            val createdBy = details?.user?.username.orEmpty()
+                                .ifBlank { "Audius" }
+                            navController.navigate(
+                                Route.PlaylistDetail(
+                                    playlistId = playlistId,
+                                    playlistIcon = icon,
+                                    playlistTitle = title,
+                                    playlistCreatedBy = createdBy,
+                                    playlistEnum = "CURRENT_PLAYLIST",
+                                )
+                            )
                         }
                     }
                 } else if (hostPath == "track/share") {
@@ -106,58 +115,10 @@ fun AppNavigation(
         navController = navController,
         startDestination = startDestination,
         modifier = modifier,
-        enterTransition = {
-            val fromIndex = initialState.getTabIndex()
-            val toIndex = targetState.getTabIndex()
-            if (fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex) {
-                if (toIndex > fromIndex) {
-                    fadeIn() + slideInHorizontally(initialOffsetX = { 1000 })
-                } else {
-                    fadeIn() + slideInHorizontally(initialOffsetX = { -1000 })
-                }
-            } else {
-                fadeIn() + slideInHorizontally(initialOffsetX = { 1000 })
-            }
-        },
-        exitTransition = {
-            val fromIndex = initialState.getTabIndex()
-            val toIndex = targetState.getTabIndex()
-            if (fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex) {
-                if (toIndex > fromIndex) {
-                    fadeOut() + slideOutHorizontally(targetOffsetX = { -1000 })
-                } else {
-                    fadeOut() + slideOutHorizontally(targetOffsetX = { 1000 })
-                }
-            } else {
-                fadeOut() + slideOutHorizontally(targetOffsetX = { -1000 })
-            }
-        },
-        popEnterTransition = {
-            val fromIndex = initialState.getTabIndex()
-            val toIndex = targetState.getTabIndex()
-            if (fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex) {
-                if (toIndex > fromIndex) {
-                    fadeIn() + slideInHorizontally(initialOffsetX = { 1000 })
-                } else {
-                    fadeIn() + slideInHorizontally(initialOffsetX = { -1000 })
-                }
-            } else {
-                fadeIn() + slideInHorizontally(initialOffsetX = { -1000 })
-            }
-        },
-        popExitTransition = {
-            val fromIndex = initialState.getTabIndex()
-            val toIndex = targetState.getTabIndex()
-            if (fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex) {
-                if (toIndex > fromIndex) {
-                    fadeOut() + slideOutHorizontally(targetOffsetX = { -1000 })
-                } else {
-                    fadeOut() + slideOutHorizontally(targetOffsetX = { 1000 })
-                }
-            } else {
-                fadeOut() + slideOutHorizontally(targetOffsetX = { 1000 })
-            }
-        },
+        enterTransition = { fadeIn(animationSpec = tween(220)) },
+        exitTransition = { fadeOut(animationSpec = tween(180)) },
+        popEnterTransition = { fadeIn(animationSpec = tween(220)) },
+        popExitTransition = { fadeOut(animationSpec = tween(180)) },
     ) {
         composable<Route.Library> {
             LibraryScreenHost(navController)

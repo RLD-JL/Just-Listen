@@ -31,8 +31,16 @@ import androidx.compose.ui.unit.sp
 import com.rld.justlisten.datalayer.models.MonthlyAggregatePlay
 import com.rld.justlisten.viewmodel.screens.artistdashboard.ArtistDashboardState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import coil3.compose.LocalPlatformContext
+import coil3.compose.rememberAsyncImagePainter
+import coil3.request.ImageRequest
 import com.rld.justlisten.navigation.LocalNativeBottomOverlayPadding
 import com.rld.justlisten.navigation.LocalUseNativeNavigation
+import com.rld.justlisten.viewmodel.screens.artistdashboard.ResolvedTrackInfo
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -186,7 +194,9 @@ private fun DashboardContent(state: ArtistDashboardState, onRetry: () -> Unit) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     MetricCard(
@@ -194,18 +204,20 @@ private fun DashboardContent(state: ArtistDashboardState, onRetry: () -> Unit) {
                         value = metricValue(state.listensLoading, state.listensError, totalPlays.toString()),
                         icon = Icons.AutoMirrored.Filled.TrendingUp,
                         gradientColors = listOf(Color(0xFF6B11CB), Color(0xFF2575FC)),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                     MetricCard(
                         title = "Downloads",
                         value = metricValue(state.downloadsLoading, state.downloadsError, state.downloadsCount.toString()),
                         icon = Icons.Default.GetApp,
                         gradientColors = listOf(Color(0xFF11998E), Color(0xFF38EF7D)),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                 }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     MetricCard(
@@ -213,14 +225,14 @@ private fun DashboardContent(state: ArtistDashboardState, onRetry: () -> Unit) {
                         value = metricValue(state.salesLoading, state.salesError, "${totalSales} items"),
                         icon = Icons.Default.AttachMoney,
                         gradientColors = listOf(Color(0xFFFF8C00), Color(0xFFF12711)),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                     MetricCard(
                         title = "Active Tracks",
                         value = metricValue(state.listensLoading, state.listensError, activeTracksCount.toString()),
                         icon = Icons.Default.MusicNote,
                         gradientColors = listOf(Color(0xFF00B4DB), Color(0xFF0083B0)),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                 }
             }
@@ -297,7 +309,11 @@ private fun DashboardContent(state: ArtistDashboardState, onRetry: () -> Unit) {
             }
         } else {
             items(trackPlays) { (trackId, plays) ->
-                TrackStatRow(trackId = trackId, plays = plays)
+                TrackStatRow(
+                    trackId = trackId,
+                    plays = plays,
+                    resolvedTrack = state.resolvedTracks[trackId.toString()],
+                )
             }
         }
 
@@ -313,7 +329,10 @@ private fun DashboardContent(state: ArtistDashboardState, onRetry: () -> Unit) {
                 )
             }
             items(state.salesAggregate) { sale ->
-                SalesStatRow(sale = sale)
+                val resolvedSaleTrack = if (sale.contentType.equals("track", ignoreCase = true)) {
+                    state.resolvedTracks[sale.contentId]
+                } else null
+                SalesStatRow(sale = sale, resolvedTrack = resolvedSaleTrack)
             }
         }
     }
@@ -334,13 +353,14 @@ private fun MetricCard(
     modifier: Modifier = Modifier
 ) {
     Card(
-        modifier = modifier.height(100.dp),
+        modifier = modifier.heightIn(min = 100.dp),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .heightIn(min = 100.dp)
                 .background(Brush.linearGradient(colors = gradientColors))
                 .padding(14.dp)
         ) {
@@ -388,6 +408,8 @@ private fun MonthlyTrendChart(monthlyListens: Map<String, MonthlyAggregatePlay>)
         if (maxVal == 0) 100 else maxVal
     }
 
+    val gridLineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+
     Column(modifier = Modifier.fillMaxWidth()) {
         Canvas(
             modifier = Modifier
@@ -402,7 +424,7 @@ private fun MonthlyTrendChart(monthlyListens: Map<String, MonthlyAggregatePlay>)
             for (i in 0..gridLines) {
                 val y = height * (i.toFloat() / gridLines)
                 drawLine(
-                    color = Color.White.copy(alpha = 0.08f),
+                    color = gridLineColor,
                     start = Offset(0f, y),
                     end = Offset(width, y),
                     strokeWidth = 1.dp.toPx()
@@ -509,7 +531,19 @@ private fun MonthlyTrendChart(monthlyListens: Map<String, MonthlyAggregatePlay>)
 }
 
 @Composable
-private fun TrackStatRow(trackId: Int, plays: Int) {
+private fun TrackStatRow(
+    trackId: Int,
+    plays: Int,
+    resolvedTrack: ResolvedTrackInfo? = null,
+) {
+    val context = LocalPlatformContext.current
+    val displayTitle = resolvedTrack?.title?.takeIf { it.isNotBlank() } ?: "Track #$trackId"
+    val subtitleText = if (resolvedTrack != null) {
+        "${resolvedTrack.repostCount} reposts • ${resolvedTrack.favoriteCount} favorites"
+    } else {
+        "ID: $trackId"
+    }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -522,36 +556,64 @@ private fun TrackStatRow(trackId: Int, plays: Int) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .background(Color(0xFF00B4DB).copy(alpha = 0.15f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.MusicNote,
-                        contentDescription = null,
-                        tint = Color(0xFF00B4DB),
-                        modifier = Modifier.size(18.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                val artworkUrl = resolvedTrack?.artworkUrl
+                if (!artworkUrl.isNullOrBlank()) {
+                    val painter = rememberAsyncImagePainter(
+                        model = remember(artworkUrl, context) {
+                            ImageRequest.Builder(context)
+                                .data(artworkUrl)
+                                .build()
+                        }
                     )
+                    Image(
+                        painter = painter,
+                        contentDescription = displayTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(Color(0xFF00B4DB).copy(alpha = 0.15f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MusicNote,
+                            contentDescription = null,
+                            tint = Color(0xFF00B4DB),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.width(12.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Track #$trackId",
+                        text = displayTitle,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "ID: $trackId",
+                        text = subtitleText,
                         fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f)
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-            
+
+            Spacer(modifier = Modifier.width(8.dp))
+
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = "$plays plays",
@@ -570,7 +632,14 @@ private fun TrackStatRow(trackId: Int, plays: Int) {
 }
 
 @Composable
-private fun SalesStatRow(sale: com.rld.justlisten.datalayer.models.SalesAggregate) {
+private fun SalesStatRow(
+    sale: com.rld.justlisten.datalayer.models.SalesAggregate,
+    resolvedTrack: ResolvedTrackInfo? = null,
+) {
+    val context = LocalPlatformContext.current
+    val displayTitle = resolvedTrack?.title?.takeIf { it.isNotBlank() }
+        ?: "${sale.contentType.replaceFirstChar { it.uppercase() }} #${sale.contentId}"
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -583,27 +652,51 @@ private fun SalesStatRow(sale: com.rld.justlisten.datalayer.models.SalesAggregat
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .background(Color(0xFFFF8C00).copy(alpha = 0.15f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.AttachMoney,
-                        contentDescription = null,
-                        tint = Color(0xFFFF8C00),
-                        modifier = Modifier.size(18.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                val artworkUrl = resolvedTrack?.artworkUrl
+                if (!artworkUrl.isNullOrBlank()) {
+                    val painter = rememberAsyncImagePainter(
+                        model = remember(artworkUrl, context) {
+                            ImageRequest.Builder(context)
+                                .data(artworkUrl)
+                                .build()
+                        }
                     )
+                    Image(
+                        painter = painter,
+                        contentDescription = displayTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(Color(0xFFFF8C00).copy(alpha = 0.15f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AttachMoney,
+                            contentDescription = null,
+                            tint = Color(0xFFFF8C00),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.width(12.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "${sale.contentType.replaceFirstChar { it.uppercase() }} #${sale.contentId}",
+                        text = displayTitle,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = "Content Type: ${sale.contentType}",
@@ -612,7 +705,9 @@ private fun SalesStatRow(sale: com.rld.justlisten.datalayer.models.SalesAggregat
                     )
                 }
             }
-            
+
+            Spacer(modifier = Modifier.width(8.dp))
+
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = "${sale.purchaseCount} purchases",

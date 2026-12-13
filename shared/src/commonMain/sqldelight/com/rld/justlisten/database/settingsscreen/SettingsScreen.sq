@@ -13,18 +13,129 @@ CREATE TABLE SettingsInfo (
      isOngoingStreamEnabled INTEGER AS Boolean NOT NULL DEFAULT 1,
      isEqEnabled INTEGER AS Boolean NOT NULL DEFAULT 0,
      eqPreset TEXT NOT NULL DEFAULT 'Flat',
-     eqBands TEXT NOT NULL DEFAULT '0.0,0.0,0.0,0.0,0.0'
+     eqBands TEXT NOT NULL DEFAULT '0.0,0.0,0.0,0.0,0.0',
+     isCrossfadeEnabled INTEGER AS Boolean NOT NULL DEFAULT 0,
+     crossfadeDurationSeconds INTEGER NOT NULL DEFAULT 5,
+     crossfadeStyle TEXT NOT NULL DEFAULT 'Smooth Blend',
+     isVolumeNormalizationEnabled INTEGER AS Boolean NOT NULL DEFAULT 0,
+     wifiOnlyPreload INTEGER AS Boolean NOT NULL DEFAULT 0,
+     wifiOnlyDownload INTEGER AS Boolean NOT NULL DEFAULT 1,
+     playbackSpeed REAL NOT NULL DEFAULT 1.0
 );
 
-INSERT INTO SettingsInfo(hasNavigationSupportOn, isDarkThemeOn, palletColor, customPrimary, customSecondary, customBackground, customSurface, isFirstLaunch, isOngoingStreamEnabled, isEqEnabled, eqPreset, eqBands) VALUES (0, 1, "Pink", NULL, NULL, NULL, NULL, 1, 1, 0, 'Flat', '0.0,0.0,0.0,0.0,0.0');
+INSERT INTO SettingsInfo(
+     hasNavigationSupportOn,
+     isDarkThemeOn,
+     palletColor,
+     customPrimary,
+     customSecondary,
+     customBackground,
+     customSurface,
+     isFirstLaunch,
+     isOngoingStreamEnabled,
+     isEqEnabled,
+     eqPreset,
+     eqBands,
+     isCrossfadeEnabled,
+     crossfadeDurationSeconds,
+     crossfadeStyle,
+     isVolumeNormalizationEnabled,
+     wifiOnlyPreload,
+     wifiOnlyDownload,
+     playbackSpeed
+) VALUES (
+     0,
+     1,
+     'Pink',
+     NULL,
+     NULL,
+     NULL,
+     NULL,
+     1,
+     1,
+     0,
+     'Flat',
+     '0.0,0.0,0.0,0.0,0.0',
+     0,
+     5,
+     'Smooth Blend',
+     0,
+     0,
+     1,
+     1.0
+);
 
 getSettingsInfo:
 SELECT * FROM SettingsInfo;
 
 upsertSettingsInfo {
-    REPLACE INTO SettingsInfo(id, hasNavigationSupportOn, isDarkThemeOn, palletColor, customPrimary, customSecondary, customBackground, customSurface, isFirstLaunch, isOngoingStreamEnabled, isEqEnabled, eqPreset, eqBands)
-    VALUES(1, :hasNavigationSupportOn, :isDarkThemeOn, :palletColor, :customPrimary, :customSecondary, :customBackground, :customSurface, :isFirstLaunch, :isOngoingStreamEnabled, :isEqEnabled, :eqPreset, :eqBands) ;
+    REPLACE INTO SettingsInfo(
+        id,
+        hasNavigationSupportOn,
+        isDarkThemeOn,
+        palletColor,
+        customPrimary,
+        customSecondary,
+        customBackground,
+        customSurface,
+        isFirstLaunch,
+        isOngoingStreamEnabled,
+        isEqEnabled,
+        eqPreset,
+        eqBands,
+        isCrossfadeEnabled,
+        crossfadeDurationSeconds,
+        crossfadeStyle,
+        isVolumeNormalizationEnabled,
+        wifiOnlyPreload,
+        wifiOnlyDownload,
+        playbackSpeed
+    )
+    VALUES(
+        1,
+        :hasNavigationSupportOn,
+        :isDarkThemeOn,
+        :palletColor,
+        :customPrimary,
+        :customSecondary,
+        :customBackground,
+        :customSurface,
+        :isFirstLaunch,
+        :isOngoingStreamEnabled,
+        :isEqEnabled,
+        :eqPreset,
+        :eqBands,
+        :isCrossfadeEnabled,
+        :crossfadeDurationSeconds,
+        :crossfadeStyle,
+        :isVolumeNormalizationEnabled,
+        :wifiOnlyPreload,
+        :wifiOnlyDownload,
+        :playbackSpeed
+    );
 }
+
+updateOngoingStreamEnabled:
+UPDATE SettingsInfo SET isOngoingStreamEnabled = :isOngoingStreamEnabled WHERE id = 1;
+
+updatePlaybackSpeed:
+UPDATE SettingsInfo SET playbackSpeed = :playbackSpeed WHERE id = 1;
+
+updateWifiOnlyPreload:
+UPDATE SettingsInfo SET wifiOnlyPreload = :wifiOnlyPreload WHERE id = 1;
+
+updateWifiOnlyDownload:
+UPDATE SettingsInfo SET wifiOnlyDownload = :wifiOnlyDownload WHERE id = 1;
+
+updateCrossfadeSettings:
+UPDATE SettingsInfo
+SET isCrossfadeEnabled = :isCrossfadeEnabled,
+    crossfadeDurationSeconds = :crossfadeDurationSeconds,
+    crossfadeStyle = :crossfadeStyle
+WHERE id = 1;
+
+updateVolumeNormalization:
+UPDATE SettingsInfo SET isVolumeNormalizationEnabled = :isVolumeNormalizationEnabled WHERE id = 1;
 
 CREATE TABLE UserProfileOverrides (
      userId TEXT NOT NULL PRIMARY KEY,

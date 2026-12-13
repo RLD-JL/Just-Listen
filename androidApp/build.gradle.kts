@@ -7,33 +7,11 @@ plugins {
 
 dependencies {
     implementation(project(":shared"))
-    implementation(libs.android.material)
     implementation(libs.androidx.appcompat)
-    implementation(libs.androidx.constraintlayout)
-    implementation(libs.lifecycle.runtime.ktx)
-    implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.palette)
-
-    implementation(libs.bundles.compose)
-    debugImplementation(libs.compose.ui.preview)
-
-    implementation(libs.bundles.media3)
-
-
-    implementation(libs.androidx.work.runtime)
-
-    implementation(libs.lifecycle.process)
-    implementation(libs.coil3.compose)
-
     implementation(libs.androidx.core.splashscreen)
+    implementation(libs.koin.android)
     debugImplementation(libs.leakcanary.android)
-
-    // Navigation Compose
-    implementation(libs.navigation.compose)
-
-    // Koin for Compose
-    implementation(libs.koin.androidx.compose)
 }
 
 
@@ -54,11 +32,6 @@ android {
             "String",
             "AUDIUS_API_KEY",
             "\"${localProps.getProperty("AUDIUS_API_KEY") ?: System.getenv("AUDIUS_API_KEY") ?: ""}\""
-        )
-        buildConfigField(
-            "String",
-            "AUDIUS_BEARER_TOKEN",
-            "\"${localProps.getProperty("AUDIUS_BEARER_TOKEN") ?: System.getenv("AUDIUS_BEARER_TOKEN") ?: ""}\""
         )
     }
 
@@ -82,17 +55,19 @@ android {
         getByName("release") {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles("proguard-rules.pro")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             
             val keystorePath = System.getenv("RELEASE_KEYSTORE_PATH")
                 ?: gradleLocalProperties(rootDir, providers).getProperty("RELEASE_KEYSTORE_PATH")
             if (!keystorePath.isNullOrEmpty()) {
                 signingConfig = signingConfigs.getByName("release")
+            } else if (System.getenv("CI") == null) {
+                // Allow local R8 release testing on connected devices without requiring release keystore
+                signingConfig = signingConfigs.getByName("debug")
             }
         }
         getByName("debug") {
             isMinifyEnabled = false
-            isShrinkResources = false
         }
     }
 
@@ -121,8 +96,8 @@ android {
 }
 
 kotlin {
-    jvmToolchain(17)
     compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
         freeCompilerArgs.add("-opt-in=kotlin.RequiresOptIn")
     }
 }

@@ -7,6 +7,8 @@ import com.rld.justlisten.datalayer.repositories.FavoritesRepository
 import com.rld.justlisten.datalayer.repositories.AuthRepository
 import com.rld.justlisten.datalayer.repositories.SessionState
 import com.rld.justlisten.viewmodel.BaseScreenViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +28,10 @@ class FeedViewModel(
 
     private val _feedState = MutableStateFlow(FeedState())
     val feedState: StateFlow<FeedState> = _feedState.asStateFlow()
+
+    private var activeFeedJob: Job? = null
+    private var loadMoreJob: Job? = null
+    private var trendingOffset: Int = 0
 
     init {
         // Observe auth state to fetch or clear the feed
@@ -117,7 +123,9 @@ class FeedViewModel(
     }
 
     fun fetchFeed(userId: String) {
-        viewModelScope.launch {
+        activeFeedJob?.cancel()
+        loadMoreJob?.cancel()
+        activeFeedJob = viewModelScope.launch {
             _feedState.update { it.copy(isLoading = true, lastItemReached = false, items = emptyList(), rawItems = emptyList()) }
             try {
                 val currentState = _feedState.value
@@ -139,35 +147,58 @@ class FeedViewModel(
                         lastItemReached = feedItems.size < 20
                     ) 
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _feedState.update { it.copy(isLoading = false, isRefreshing = false) }
             }
         }
     }
 
+    private fun resolveTrendingGenre(category: TracksCategory): String = when (category) {
+        TracksCategory.ALL -> ""
+        TracksCategory.RAP -> "Hip-Hop/Rap"
+        else -> category.value
+    }
+
+    private fun resolveTrendingTime(timeRange: TimeRange): String = when (timeRange) {
+        TimeRange.ALLTIME -> "allTime"
+        TimeRange.MONTH -> "month"
+        TimeRange.WEEK -> "week"
+    }
+
     fun fetchTrending(category: TracksCategory, timeRange: TimeRange) {
-        viewModelScope.launch {
+        activeFeedJob?.cancel()
+        loadMoreJob?.cancel()
+        trendingOffset = 0
+        activeFeedJob = viewModelScope.launch {
             _feedState.update { it.copy(isLoading = true, lastItemReached = false, items = emptyList(), rawItems = emptyList()) }
             try {
-                val genre = if (category == TracksCategory.ALL) "" else category.value
-                val time = when (timeRange) {
-                    TimeRange.ALLTIME -> "allTime"
-                    TimeRange.MONTH -> "month"
-                    TimeRange.WEEK -> "week"
-                }
-                val tracks = playlistRepository.getTracks(20, genre, time)
-                val playlistItems = tracks.map { track ->
-                    PlaylistItem(_data = track._data, isFavorite = track.isFavorite, isReposted = track.isReposted)
-                }
-                _feedState.update { 
+                val genre = resolveTrendingGenre(category)
+                val time = resolveTrendingTime(timeRange)
+                val tracks = playlistRepository.getTracks(
+                    limit = PAGE_SIZE,
+                    category = genre,
+                    timeRange = time,
+                    offset = 0
+                )
+                trendingOffset = tracks.size
+                val playlistItems = tracks
+                    .distinctBy { it.id }
+                    .map { track ->
+                        PlaylistItem(_data = track._data, isFavorite = track.isFavorite, isReposted = track.isReposted)
+                    }
+                _feedState.update {
                     it.copy(
                         rawItems = playlistItems,
                         items = playlistItems,
                         isLoading = false,
                         isRefreshing = false,
-                        lastItemReached = true
-                    ) 
+                        lastItemReached = tracks.size < PAGE_SIZE
+                    )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _feedState.update { it.copy(isLoading = false, isRefreshing = false) }
             }
@@ -235,10 +266,45 @@ class FeedViewModel(
 
     fun loadMore() {
         val currentState = _feedState.value
-        if (currentState.isLoading || currentState.lastItemReached) {
+        if (loadMoreJob?.isActive == true || currentState.isLoading || currentState.lastItemReached) {
             return
         }
         if (currentState.selectedTab == FeedTab.TRENDING) {
+            val category = currentState.trendingCategory
+            val timeRange = currentState.trendingTimeRange
+            val offsetToFetch = trendingOffset
+            loadMoreJob = viewModelScope.launch {
+                _feedState.update { it.copy(isLoading = true) }
+                try {
+                    val genre = resolveTrendingGenre(category)
+                    val time = resolveTrendingTime(timeRange)
+                    val newTracks = playlistRepository.getTracks(
+                        limit = PAGE_SIZE,
+                        category = genre,
+                        timeRange = time,
+                        offset = offsetToFetch
+                    )
+                    trendingOffset = offsetToFetch + newTracks.size
+                    val newPlaylistItems = newTracks.map { track ->
+                        PlaylistItem(_data = track._data, isFavorite = track.isFavorite, isReposted = track.isReposted)
+                    }
+                    _feedState.update { state ->
+                        val existingIds = state.rawItems.mapTo(HashSet()) { it.id }
+                        val uniqueNew = newPlaylistItems.filter { existingIds.add(it.id) }
+                        val updated = state.rawItems + uniqueNew
+                        state.copy(
+                            rawItems = updated,
+                            items = updated,
+                            isLoading = false,
+                            lastItemReached = newTracks.size < PAGE_SIZE || uniqueNew.isEmpty()
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _feedState.update { it.copy(isLoading = false) }
+                }
+            }
             return
         }
         val session = authRepository.sessionState.value
@@ -246,11 +312,11 @@ class FeedViewModel(
             return
         }
         val userId = session.userProfile.userId ?: ""
-        viewModelScope.launch {
+        loadMoreJob = viewModelScope.launch {
             _feedState.update { it.copy(isLoading = true) }
             try {
                 val currentOffset = currentState.rawItems.size
-                val limit = 20
+                val limit = PAGE_SIZE
                 val tracksOnly = if (currentState.personalFormat == FeedFormat.TRACKS) true else null
                 val newItems = feedRepository.getUserFeed(
                     userId = userId,
@@ -269,6 +335,8 @@ class FeedViewModel(
                         lastItemReached = newItems.size < limit
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _feedState.update { it.copy(isLoading = false) }
             }
@@ -385,5 +453,9 @@ class FeedViewModel(
         if (artistId.isNotBlank()) {
             navigate(Route.ArtistProfile(artistId, artistName))
         }
+    }
+
+    private companion object {
+        const val PAGE_SIZE = 20
     }
 }

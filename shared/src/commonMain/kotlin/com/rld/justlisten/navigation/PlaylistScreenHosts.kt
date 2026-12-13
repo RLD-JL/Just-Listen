@@ -29,6 +29,7 @@ fun PlaylistScreenHost(navController: NavHostController) {
     val musicPlayer = LocalMusicPlayer.current
     val repository: LibraryRepository = koinInject()
     val state by viewModel.playlistState.collectAsState()
+    val iosCallbacks = LocalIosNavigationCallbacks.current
 
     CollectNavigationEvents(viewModel, navController)
 
@@ -69,7 +70,10 @@ fun PlaylistScreenHost(navController: NavHostController) {
                     queryPlaylist = action.queryPlaylist,
                     selectedTimeRange = action.selectedTimeRange
                 )
-                PlaylistScreenAction.NotificationsClicked -> navController.navigate(Route.Notifications)
+                PlaylistScreenAction.NotificationsClicked -> {
+                    iosCallbacks?.onNavigateToNotifications?.invoke()
+                        ?: navController.navigate(Route.Notifications)
+                }
                 is PlaylistScreenAction.ArtistClicked -> viewModel.onArtistClicked(
                     action.artistId,
                     action.artistName
@@ -88,6 +92,7 @@ fun PlaylistDetailScreenHost(
     val musicPlayer = LocalMusicPlayer.current
     val repository: LibraryRepository = koinInject()
     val state by viewModel.playlistDetailState.collectAsState()
+    val iosCallbacks = LocalIosNavigationCallbacks.current
 
     LaunchedEffect(args) { viewModel.load(args) }
     CollectNavigationEvents(viewModel, navController)
@@ -120,6 +125,11 @@ fun PlaylistDetailScreenHost(
                     state.playlistName,
                     action.songId
                 )
+                is PlaylistDetailAction.ReorderPlaylistSongs -> viewModel.reorderSongs(
+                    state.playlistName,
+                    action.fromIndex,
+                    action.toIndex
+                )
                 is PlaylistDetailAction.EditPlaylistTitleClicked -> viewModel.editPlaylistTitle(
                     action.oldName,
                     action.newName
@@ -135,7 +145,8 @@ fun PlaylistDetailScreenHost(
                 PlaylistDetailAction.DismissConnectPrompt -> viewModel.dismissConnectPrompt()
                 PlaylistDetailAction.ConnectAudiusPressed -> {
                     viewModel.dismissConnectPrompt()
-                    navController.navigate(Route.Settings)
+                    iosCallbacks?.onSwitchToSettingsTab?.invoke()
+                        ?: navController.navigate(Route.Settings)
                 }
             }
         }
@@ -201,7 +212,8 @@ fun SeeAllScreenHost(
                     repository
                 )
                 SeeAllAction.BackPressed -> viewModel.popBack()
-                is SeeAllAction.LoadMore -> viewModel.fetchItems(action.offset)
+                SeeAllAction.Refresh -> viewModel.refresh()
+                is SeeAllAction.LoadMore -> viewModel.loadMore()
                 is SeeAllAction.ArtistClicked -> viewModel.onArtistClicked(
                     action.artistId,
                     action.artistName

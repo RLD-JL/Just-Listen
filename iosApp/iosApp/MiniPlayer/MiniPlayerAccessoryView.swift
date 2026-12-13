@@ -95,8 +95,7 @@ struct MiniPlayerAccessoryView: View {
             maxHeight: MiniPlayerLayout.height
         )
         .accessibilityElement(children: .contain)
-        .onChange(of: state.currentTrack?.id) { _, currentID in
-            guard optimisticTrack?.id == currentID else { return }
+        .onChange(of: state.currentTrack?.id) { _, _ in
             optimisticTrack = nil
             isTransitioning = false
         }
@@ -180,13 +179,13 @@ struct MiniPlayerAccessoryView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title.isEmpty ? "Now Playing" : track.title)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
 
                 if !track.artist.isEmpty {
                     Text(track.artist)
-                        .font(.system(size: 11, weight: .regular))
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -228,9 +227,12 @@ struct MiniPlayerAccessoryView: View {
                 onSkipNext()
             }
 
-            // Avoid permanently locking the gesture if playback fails to emit
-            // a new current item for any reason.
+            // Avoid permanently locking the gesture or keeping stale optimistic UI
+            // if playback fails to emit a new current item for any reason.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                if optimisticTrack?.id == track.id {
+                    optimisticTrack = nil
+                }
                 isTransitioning = false
             }
         }

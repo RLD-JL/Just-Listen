@@ -38,7 +38,7 @@ fun AddPlaylistScreen(
             IconButton(modifier = Modifier.size(48.dp), onClick = { onAction(AddPlaylistAction.BackPressed(true)) }) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = null,
+                    contentDescription = "Back",
                 )
             }
         }

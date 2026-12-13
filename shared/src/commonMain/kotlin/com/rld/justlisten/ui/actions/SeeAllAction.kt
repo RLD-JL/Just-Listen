@@ -10,6 +10,8 @@ sealed interface SeeAllAction {
 
     data object BackPressed : SeeAllAction
 
+    data object Refresh : SeeAllAction
+
     data class LoadMore(val offset: Int) : SeeAllAction
 
 

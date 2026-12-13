@@ -1,7 +1,7 @@
 package com.rld.justlisten.datalayer.repositories
 
 import com.rld.justlisten.util.authSessionLock
-import kotlin.random.Random
+import io.ktor.http.encodeURLParameter
 
 import com.rld.justlisten.datalayer.webservices.ApiClient
 import com.rld.justlisten.datalayer.webservices.ApiRequestException
@@ -31,6 +31,15 @@ interface AuthRepository {
     val sessionState: StateFlow<SessionState>
     fun getAuthUrl(redirectUri: String): String
     suspend fun loginWithCode(code: String, redirectUri: String): Boolean
+    fun validateAndConsumeOAuthState(receivedState: String?): Boolean = true
+    suspend fun handleOAuthCallback(
+        code: String,
+        redirectUri: String,
+        state: String? = null,
+    ): Boolean {
+        if (!validateAndConsumeOAuthState(state)) return false
+        return loginWithCode(code, redirectUri)
+    }
     suspend fun refreshSession(): Boolean
     fun logout()
     fun getCustomName(userId: String): String?
@@ -71,7 +80,30 @@ class AuthRepositoryImpl(
     override val sessionState: StateFlow<SessionState> = _sessionState.asStateFlow()
 
     private var currentVerifier: String? = null
+    private var currentOAuthState: String? = null
     private val repositoryScope = CoroutineScope(Dispatchers.Default + kotlinx.coroutines.SupervisorJob())
+
+    private fun nextSessionGeneration(previous: String? = null): String {
+        val candidate = pkceCrypto.generateCodeVerifier().take(24)
+        return if (candidate.isNotBlank() && candidate != previous) {
+            candidate
+        } else {
+            "${candidate.ifBlank { "session" }}_next"
+        }
+    }
+
+    private fun constantTimeEquals(a: String, b: String): Boolean {
+        val aBytes = a.encodeToByteArray()
+        val bBytes = b.encodeToByteArray()
+        var diff = aBytes.size xor bBytes.size
+        val maxLen = maxOf(aBytes.size, bBytes.size)
+        for (i in 0 until maxLen) {
+            val left = if (i < aBytes.size) aBytes[i].toInt() else 0
+            val right = if (i < bBytes.size) bBytes[i].toInt() else 0
+            diff = diff or (left xor right)
+        }
+        return diff == 0
+    }
 
     private fun restoredSessionState(): SessionState {
         if (secureStorage.getToken("access_token").isNullOrBlank()) return SessionState.Guest
@@ -124,8 +156,15 @@ class AuthRepositoryImpl(
 
     private fun preserveSessionAfter(exception: Throwable) {
         val credentialsWereRejected = exception is ApiRequestException &&
-            !exception.isTransient && exception.statusCode in 400..499
+            !exception.isTransient && exception.statusCode == 401
         if (credentialsWereRejected) {
+            // Invalidate only credentials, preserving local data and queued edits.
+            // Otherwise the cached profile resurrects this rejected login at restart.
+            val previousGeneration = secureStorage.getToken("auth_session_id")
+            secureStorage.saveToken("access_token", "")
+            secureStorage.saveToken("refresh_token", "")
+            secureStorage.saveToken("user_id", "")
+            secureStorage.saveToken("auth_session_id", nextSessionGeneration(previousGeneration))
             _sessionState.value = SessionState.Guest
         } else if (_sessionState.value !is SessionState.Authenticated) {
             _sessionState.value = SessionState.Restoring
@@ -134,30 +173,64 @@ class AuthRepositoryImpl(
 
     override fun getAuthUrl(redirectUri: String): String {
         val verifier = pkceCrypto.generateCodeVerifier()
-        currentVerifier = verifier
-        secureStorage.saveToken("code_verifier", verifier)
+        val state = pkceCrypto.generateCodeVerifier().take(32)
+        authSessionLock.withLock {
+            currentVerifier = verifier
+            currentOAuthState = state
+            secureStorage.saveToken("code_verifier", verifier)
+            secureStorage.saveToken("oauth_state", state)
+        }
         val challenge = pkceCrypto.generateCodeChallenge(verifier)
         return "https://audius.co/oauth/auth" +
-                "?client_id=$clientID" +
-                "&redirect_uri=$redirectUri" +
+                "?client_id=${clientID.encodeURLParameter()}" +
+                "&redirect_uri=${redirectUri.encodeURLParameter()}" +
                 "&scope=write" +
                 "&response_type=code" +
-                "&code_challenge=$challenge" +
-                "&code_challenge_method=S256"
+                "&code_challenge=${challenge.encodeURLParameter()}" +
+                "&code_challenge_method=S256" +
+                "&state=${state.encodeURLParameter()}"
+    }
+
+    override fun validateAndConsumeOAuthState(receivedState: String?): Boolean {
+        return authSessionLock.withLock {
+            val expectedState = currentOAuthState
+                ?: secureStorage.getToken("oauth_state")?.takeIf { it.isNotBlank() }
+            currentOAuthState = null
+            secureStorage.saveToken("oauth_state", "")
+            if (expectedState.isNullOrBlank() || receivedState.isNullOrBlank()) {
+                false
+            } else {
+                constantTimeEquals(expectedState, receivedState)
+            }
+        }
+    }
+
+    override suspend fun handleOAuthCallback(
+        code: String,
+        redirectUri: String,
+        state: String?,
+    ): Boolean {
+        if (!validateAndConsumeOAuthState(state)) {
+            co.touchlab.kermit.Logger.w { "AuthRepository: Rejected OAuth callback due to invalid or missing state" }
+            return false
+        }
+        return loginWithCode(code, redirectUri)
     }
 
     override suspend fun loginWithCode(code: String, redirectUri: String): Boolean {
         var credentialsStored = false
         var operationGeneration = secureStorage.getToken("auth_session_id")
         return try {
-            val verifier = currentVerifier ?: secureStorage.getToken("code_verifier") ?: return false
+            val verifier = currentVerifier ?: secureStorage.getToken("code_verifier")?.takeIf { it.isNotBlank() } ?: return false
             val generationBeforeExchange = secureStorage.getToken("auth_session_id")
             val tokenResponse = apiClient.exchangeCodeForTokens(code, verifier, redirectUri) ?: return false
             val generation = authSessionLock.withLock {
                 if (secureStorage.getToken("auth_session_id") != generationBeforeExchange) {
                     throw com.rld.justlisten.datalayer.webservices.SyncSessionChanged()
                 }
-                val generation = Random.nextLong().toString()
+                val generation = nextSessionGeneration(generationBeforeExchange)
+                currentVerifier = null
+                secureStorage.saveToken("code_verifier", "")
                 secureStorage.saveToken("auth_session_id", generation)
                 secureStorage.saveToken("user_id", "")
                 secureStorage.saveToken("access_token", tokenResponse.accessToken)
@@ -265,8 +338,11 @@ class AuthRepositoryImpl(
 
     override fun logout() {
         authSessionLock.withLock {
+            val previousGeneration = secureStorage.getToken("auth_session_id")
+            currentVerifier = null
+            currentOAuthState = null
             secureStorage.clear()
-            secureStorage.saveToken("auth_session_id", Random.nextLong().toString())
+            secureStorage.saveToken("auth_session_id", nextSessionGeneration(previousGeneration))
             _sessionState.value = SessionState.Guest
         }
     }

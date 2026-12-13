@@ -289,7 +289,8 @@ fun UpNextQueueView(
                     favoriteCount = song.favoriteCount,
                     commentCount = song.commentCount,
                     playCount = song.playCount,
-                    artistId = song.userId
+                    artistId = song.userId,
+                    isDownloadable = song.isDownloadable
                 )
                 TrackCard(
                     song = mediaMetadata,

@@ -1,0 +1,60 @@
+CREATE TABLE OfflineTrack (
+    trackId TEXT PRIMARY KEY NOT NULL,
+    hashedFileName TEXT NOT NULL,
+    fileSizeBytes INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'QUEUED',
+    downloadedAt INTEGER NOT NULL DEFAULT 0,
+    trackJson TEXT NOT NULL,
+    keyVersion INTEGER NOT NULL DEFAULT 1,
+    playlistId TEXT
+);
+
+CREATE INDEX idx_offlinetrack_status ON OfflineTrack(status);
+
+getAllOfflineTracks:
+SELECT * FROM OfflineTrack ORDER BY downloadedAt DESC;
+
+getCompletedOfflineTracks:
+SELECT * FROM OfflineTrack WHERE status = 'COMPLETED' ORDER BY downloadedAt DESC;
+
+getOfflineTrackById:
+SELECT * FROM OfflineTrack WHERE trackId = :trackId;
+
+upsertOfflineTrack:
+INSERT OR REPLACE INTO OfflineTrack(
+    trackId,
+    hashedFileName,
+    fileSizeBytes,
+    status,
+    downloadedAt,
+    trackJson,
+    keyVersion,
+    playlistId
+)
+VALUES (
+    :trackId,
+    :hashedFileName,
+    :fileSizeBytes,
+    :status,
+    :downloadedAt,
+    :trackJson,
+    :keyVersion,
+    :playlistId
+);
+
+updateOfflineTrackStatus:
+UPDATE OfflineTrack SET status = :status WHERE trackId = :trackId;
+
+markOfflineTrackCompleted:
+UPDATE OfflineTrack
+SET status = 'COMPLETED', fileSizeBytes = :fileSizeBytes, downloadedAt = :downloadedAt
+WHERE trackId = :trackId;
+
+deleteOfflineTrack:
+DELETE FROM OfflineTrack WHERE trackId = :trackId;
+
+deleteAllOfflineTracks:
+DELETE FROM OfflineTrack;
+
+getTotalOfflineBytes:
+SELECT IFNULL(SUM(fileSizeBytes), 0) FROM OfflineTrack WHERE status = 'COMPLETED';

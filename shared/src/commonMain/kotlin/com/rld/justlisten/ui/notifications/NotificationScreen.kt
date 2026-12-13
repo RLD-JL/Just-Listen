@@ -54,11 +54,20 @@ fun NotificationScreen(
     val sessionState by authRepository.sessionState.collectAsState()
     val currentUserId = (sessionState as? SessionState.Authenticated)?.userProfile?.userId
 
-    LaunchedEffect(currentUserId) {
-        if (currentUserId != null) {
-            isLoading = true
-            notifications = notificationRepository.getFollowNotifications(currentUserId)
-            isLoading = false
+    LaunchedEffect(sessionState, currentUserId) {
+        when {
+            sessionState is SessionState.Restoring -> {
+                isLoading = true
+            }
+            currentUserId != null -> {
+                isLoading = true
+                notifications = notificationRepository.getFollowNotifications(currentUserId)
+                isLoading = false
+            }
+            else -> {
+                notifications = emptyList()
+                isLoading = false
+            }
         }
     }
 
@@ -111,11 +120,17 @@ fun NotificationScreen(
                 }
             } else if (notifications.isEmpty()) {
                 Box(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 24.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "No notifications yet.",
+                        text = if (currentUserId == null) {
+                            "Sign in with Audius to view your notifications."
+                        } else {
+                            "No notifications yet."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

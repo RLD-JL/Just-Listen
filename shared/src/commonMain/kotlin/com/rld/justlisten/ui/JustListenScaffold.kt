@@ -11,6 +11,8 @@ import androidx.compose.foundation.gestures.anchoredDraggable
 import androidx.compose.foundation.gestures.animateTo
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -33,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -45,9 +48,11 @@ import com.rld.justlisten.ui.actions.PlayerAction
 import com.rld.justlisten.media.PlaybackStatus
 import com.rld.justlisten.navigation.AppNavigation
 import com.rld.justlisten.ui.bottombars.bottombarnav.Level1BottomBar
+import com.rld.justlisten.ui.bottombars.bottombarnav.Level1NavigationRail
 import com.rld.justlisten.ui.bottombars.playbar.PlayerBarSheetContent
 import com.rld.justlisten.ui.bottombars.playbar.PlayerLayoutInfo
 import com.rld.justlisten.ui.bottombars.playbar.PlayerUiEvent
+import com.rld.justlisten.ui.utils.PlatformBackHandler
 import kotlinx.coroutines.launch
 import com.rld.justlisten.navigation.Route
 
@@ -84,7 +89,7 @@ fun JustListenScaffold(
             playbackState.status == PlaybackStatus.BUFFERING ||
             playbackState.currentMedia != null) && !isKeyboardVisible && !isOnboarding
 
-    val showBottomBar = !isAddPlaylist && !isOnboarding && !isKeyboardVisible
+    val showNavigation = !isAddPlaylist && !isOnboarding && !isKeyboardVisible
 
     val primaryThemeColor = MaterialTheme.colorScheme.primary
 
@@ -92,6 +97,9 @@ fun JustListenScaffold(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val maxHeight = this.maxHeight
+        val useNavigationRail = this.maxWidth >= 600.dp
+        val showBottomBar = showNavigation && !useNavigationRail
+        val showNavRail = showNavigation && useNavigationRail
         val minibarHeight = 65.dp
         val bottomNavHeight = 80.dp
         val density = LocalDensity.current
@@ -125,6 +133,14 @@ fun JustListenScaffold(
             )
         }
 
+        PlatformBackHandler(
+            enabled = shouldShowPlayBar && anchoredDraggableState.currentValue == PlayBarState.EXPANDED
+        ) {
+            coroutineScope.launch {
+                anchoredDraggableState.animateTo(PlayBarState.COLLAPSED)
+            }
+        }
+
         val currentFractionState = remember(endAnchor) {
             derivedStateOf {
                 val fullRange = endAnchor - startAnchor
@@ -143,44 +159,77 @@ fun JustListenScaffold(
             isDarkTheme = isDarkTheme
         )
 
+        val navRailWidth = 80.dp
+
         Box(modifier = Modifier.fillMaxSize()) {
-
-            // 1. ── Main scaffold (Without bottomBar passed into it) ──────────
-            Scaffold(
-                modifier = Modifier.fillMaxSize(),
-                containerColor = Color.Transparent, // Let the Box's background show through
-            ) { innerPadding ->
-
-                // Calculate padding manually to account for dynamically showing/hiding items
-                val navBarPadding = if (showBottomBar) bottomNavHeight else 0.dp
-                val extraBottom = if (shouldShowPlayBar) minibarHeight else 0.dp
-
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(
-                            top    = innerPadding.calculateTopPadding(),
-                            // Combine all paddings together to prevent overlapping
-                            bottom = innerPadding.calculateBottomPadding() + navBarPadding + extraBottom,
-                        )
-                ) {
-                    AppNavigation(
+            // 1. ── Main content (with NavigationRail on expanded/landscape screens) ──
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (showNavRail) {
+                    Level1NavigationRail(
                         navController = navController,
-                        startDestination = startDestination,
-                        onExpandPlayer = {
+                        showSupportTab = showSupportTab,
+                        onItemClick = {
                             coroutineScope.launch {
-                                anchoredDraggableState.animateTo(PlayBarState.EXPANDED)
+                                anchoredDraggableState.animateTo(PlayBarState.COLLAPSED)
                             }
-                        },
+                        }
                     )
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    Scaffold(
+                        modifier = Modifier.fillMaxSize(),
+                        containerColor = Color.Transparent,
+                    ) { innerPadding ->
+                        val navBarPadding = if (showBottomBar) bottomNavHeight else 0.dp
+                        val extraBottom = if (shouldShowPlayBar) minibarHeight else 0.dp
+
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(
+                                    top    = innerPadding.calculateTopPadding(),
+                                    bottom = innerPadding.calculateBottomPadding() + navBarPadding + extraBottom,
+                                )
+                        ) {
+                            AppNavigation(
+                                navController = navController,
+                                startDestination = startDestination,
+                                onExpandPlayer = {
+                                    coroutineScope.launch {
+                                        anchoredDraggableState.animateTo(PlayBarState.EXPANDED)
+                                    }
+                                },
+                            )
+                        }
+                    }
                 }
             }
 
-            // 2. ── Mini / full player ────────────────────────────────────────
+            // 2. ── Mini / full player (covers full width including NavigationRail when expanded) ──
             if (shouldShowPlayBar) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .layout { measurable, constraints ->
+                            val startInsetPx = if (!showNavRail) {
+                                0
+                            } else {
+                                val fraction = currentFractionState.value
+                                val progress = (fraction * 2.5f).coerceIn(0f, 1f)
+                                (navRailWidth.toPx() * (1f - progress)).toInt()
+                            }
+                            val width = (constraints.maxWidth - startInsetPx).coerceAtLeast(0)
+                            val placeable = measurable.measure(
+                                constraints.copy(
+                                    minWidth = width,
+                                    maxWidth = width,
+                                )
+                            )
+                            layout(constraints.maxWidth, placeable.height) {
+                                placeable.place(startInsetPx, 0)
+                            }
+                        }
                         .offset {
                             val offset = anchoredDraggableState.offset
                             IntOffset(
@@ -239,8 +288,7 @@ fun JustListenScaffold(
                 }
             }
 
-            // 3. ── Bottom Navigation (Drawn LAST -> Highest Z-Index) ─────────
-            // FIX 3: Placed at the root Box level so it perfectly overlaps the player
+            // 3. ── Bottom Navigation (Drawn LAST -> Highest Z-Index on portrait) ──
             if (showBottomBar) {
                 Level1BottomBar(
                     navController = navController,
@@ -248,7 +296,6 @@ fun JustListenScaffold(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .offset {
-                            // Slide the nav bar down out of frame as the player fully expands
                             val fraction = currentFractionState.value
                             val progress = if (fraction > 0.8f)
                                 (fraction - 0.8f) / 0.2f

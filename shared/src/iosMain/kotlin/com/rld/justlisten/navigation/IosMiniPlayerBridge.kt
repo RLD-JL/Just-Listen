@@ -5,8 +5,12 @@ import com.rld.justlisten.media.MusicPlayer
 import com.rld.justlisten.media.PlaybackState
 import com.rld.justlisten.media.PlaybackStatus
 import com.rld.justlisten.media.RepeatMode
+import com.rld.justlisten.LocalDb
+import com.rld.justlisten.datalayer.localdb.addplaylistscreen.savePlaylist
+import com.rld.justlisten.datalayer.localdb.addplaylistscreen.updatePlaylistSongs
 import com.rld.justlisten.datalayer.repositories.PlaylistRepository
 import com.rld.justlisten.util.DeepLinkRouter
+import com.rld.justlisten.util.PlaylistShareUtils
 import com.rld.justlisten.util.parseJustListenDeepLink
 import com.rld.justlisten.viewmodel.screens.playlist.PlaylistItem
 import kotlinx.coroutines.CoroutineScope
@@ -92,11 +96,13 @@ private class IosPlayerStateObserverController(
         }
     }
 
+    fun dispose() = scope.cancel()
 }
 
 private class IosSharedTrackDeepLinkObserverController(
     private val onTrackLoaded: () -> Unit,
     private val onNavigate: (Route) -> Unit,
+    private val onImportPlaylist: (Route.PlaylistDetail) -> Unit,
 ) : UIViewController(nibName = null, bundle = null) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -112,6 +118,40 @@ private class IosSharedTrackDeepLinkObserverController(
             DeepLinkRouter.deepLinkFlow.collect { url ->
                 val deepLink = parseJustListenDeepLink(url) ?: return@collect
                 when (deepLink.path) {
+                    "playlist/import" -> {
+                        val data = deepLink.parameters["data"] ?: return@collect
+                        val imported = PlaylistShareUtils.importPlaylist(data)
+                        if (imported != null) {
+                            onImportPlaylist(imported)
+                        } else {
+                            com.rld.justlisten.ui.utils.showToast("Unable to import shared playlist")
+                        }
+                    }
+
+                    "playlist/share" -> {
+                        val playlistId = deepLink.parameters["id"]?.takeIf { it.isNotBlank() }
+                            ?: return@collect
+                        val details = runCatching {
+                            playlistRepository.fetchPlaylistDetails(playlistId)
+                        }.getOrNull()
+                        val icon = details?.songImgList?.songImageURL480px.orEmpty()
+                            .ifBlank { details?.songImgList?.songImageURL150px.orEmpty() }
+                        val title = details?.playlistTitle.orEmpty()
+                            .ifBlank { details?.title.orEmpty() }
+                            .ifBlank { "Shared Playlist" }
+                        val createdBy = details?.user?.username.orEmpty()
+                            .ifBlank { "Audius" }
+                        onNavigate(
+                            Route.PlaylistDetail(
+                                playlistId = playlistId,
+                                playlistIcon = icon,
+                                playlistTitle = title,
+                                playlistCreatedBy = createdBy,
+                                playlistEnum = "CURRENT_PLAYLIST",
+                            )
+                        )
+                    }
+
                     "track/share" -> {
                         val trackId = deepLink.parameters["id"] ?: return@collect
                         val track = runCatching {
@@ -152,15 +192,50 @@ fun PlayerStateObserverViewController(
     onStateChanged: (IosMiniPlayerState) -> Unit,
 ): UIViewController = IosPlayerStateObserverController(onStateChanged)
 
+fun disposePlayerStateObserverViewController(
+    controller: UIViewController,
+) {
+    (controller as? IosPlayerStateObserverController)?.dispose()
+}
+
 fun SharedTrackDeepLinkObserverViewController(
     onTrackLoaded: () -> Unit,
     onNavigate: (Route) -> Unit,
-): UIViewController = IosSharedTrackDeepLinkObserverController(onTrackLoaded, onNavigate)
+    onImportPlaylist: (Route.PlaylistDetail) -> Unit,
+): UIViewController = IosSharedTrackDeepLinkObserverController(
+    onTrackLoaded = onTrackLoaded,
+    onNavigate = onNavigate,
+    onImportPlaylist = onImportPlaylist,
+)
 
 fun disposeSharedTrackDeepLinkObserverViewController(
     controller: UIViewController,
 ) {
     (controller as? IosSharedTrackDeepLinkObserverController)?.dispose()
+}
+
+fun iosConfirmImportPlaylist(playlist: Route.PlaylistDetail): Route.PlaylistDetail {
+    val localDb = KoinPlatform.getKoin().get<LocalDb>()
+    localDb.savePlaylist(
+        playlistName = playlist.playlistTitle,
+        playlistDescription = "Imported Shared Playlist",
+        playlistId = playlist.playlistId,
+    )
+    localDb.updatePlaylistSongs(
+        playlistName = playlist.playlistTitle,
+        playlistDescription = "Imported Shared Playlist",
+        songList = playlist.songsList,
+        playlistId = playlist.playlistId,
+    )
+    com.rld.justlisten.ui.utils.showToast("Playlist imported successfully!")
+    return Route.PlaylistDetail(
+        playlistId = playlist.playlistId,
+        playlistIcon = playlist.playlistIcon,
+        playlistTitle = playlist.playlistTitle,
+        playlistCreatedBy = playlist.playlistCreatedBy,
+        playlistEnum = "CREATED_BY_USER",
+        songsList = playlist.songsList,
+    )
 }
 
 fun iosPlayerTogglePlayback() {

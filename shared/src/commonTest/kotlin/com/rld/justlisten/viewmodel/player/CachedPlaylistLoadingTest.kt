@@ -25,7 +25,7 @@ class CachedPlaylistLoadingTest {
         var requests = 0
         val repository = object : PlaylistRepository by FakePlaylistRepository() {
             override suspend fun getPlaylist(index: Int, playListEnum: PlayListEnum,
-                playlistId: String, songsList: List<String>, queryPlaylist: String) =
+                playlistId: String, songsList: List<String>, queryPlaylist: String, offset: Int) =
                 (1..12).map { PlaylistItem(PlayListModel(id = "$it", title = "Cached"), isFavorite = true) }
             override suspend fun fetchTrackDetails(trackId: String): PlayListModel {
                 requests++

@@ -39,20 +39,34 @@ fun parseJustListenDeepLink(url: String): JustListenDeepLink? {
         }
     }
 
+    if (cleanUrl.startsWith("https://justlisten.cloud/playlist/", ignoreCase = true)) {
+        val playlistId = cleanUrl
+            .substringAfter("https://justlisten.cloud/playlist/", missingDelimiterValue = "")
+            .substringBefore('?')
+            .trim('/')
+        return playlistId.takeIf { it.isNotBlank() && !it.contains('/') }?.let {
+            JustListenDeepLink(path = "playlist/share", parameters = mapOf("id" to it))
+        }
+    }
+
     if (!cleanUrl.startsWith("justlisten://", ignoreCase = true)) return null
 
     val path = cleanUrl.substringAfter("justlisten://").substringBefore('?')
     val query = cleanUrl.substringAfter('?', missingDelimiterValue = "")
-    val parameters = if (query.isBlank()) {
-        emptyMap()
-    } else {
-        query.split('&').mapNotNull { item ->
-            val parts = item.split('=', limit = 2)
-            parts.takeIf { it.size == 2 }?.let { it[0] to it[1] }
-        }.toMap()
-    }
+    val parameters = parseQueryParameters(query)
     return JustListenDeepLink(path = path, parameters = parameters)
 }
+
+private fun parseQueryParameters(query: String): Map<String, String> {
+    if (query.isBlank()) return emptyMap()
+    return query.split('&').mapNotNull { item ->
+        val parts = item.split('=', limit = 2)
+        parts.takeIf { it.size == 2 }?.let { it[0] to it[1] }
+    }.toMap()
+}
+
+fun publicPlaylistShareUrl(playlistId: String): String =
+    "https://justlisten.cloud/playlist/$playlistId"
 
 fun commentsShareUrl(trackId: String, commentId: String? = null): String = buildString {
     append("https://justlisten.cloud/comments/")

@@ -19,10 +19,15 @@ fun lerp(
  * so that it leaves enough room at the bottom for controls and spacing (~340dp).
  */
 fun expandedArtworkSize(screenWidth: Float, screenHeight: Float): Float {
-    // Increase reserved space to 400dp to fully accommodate all control buttons, slider,
-    // text column heights, bottom sheet padding, and the top bar offset (totaling ~390dp).
-    val reserved = 400f
-    return (screenWidth * 0.85f).coerceAtMost(screenHeight - reserved).coerceAtLeast(180f)
+    // Landscape screens (height < 550dp) scale artwork compactly so playback controls never overflow.
+    if (screenWidth > screenHeight && screenHeight < 550f) {
+        val maxCompact = (screenHeight * 0.32f).coerceIn(88f, 160f)
+        return (screenWidth * 0.35f).coerceAtMost(maxCompact).coerceAtLeast(88f)
+    }
+    // Reserve 460dp vertically to accommodate title, social pills, seekbar, audiobook
+    // speed/skip controls, playback buttons, bottom tabs bar, and top bar offset.
+    val reserved = 460f
+    return (screenWidth * 0.80f).coerceAtMost(screenHeight - reserved).coerceAtLeast(160f)
 }
 
 /**
@@ -55,7 +60,7 @@ fun offsetX(fraction: Float, screenWidth: Float, screenHeight: Float): Float {
  * - Expanded: 72dp from top (8dp under the 64dp top bar)
  */
 fun offsetY(fraction: Float, screenWidth: Float, screenHeight: Float): Float {
-    val expandedY = 72f
+    val expandedY = if (screenWidth > screenHeight && screenHeight < 550f) 24f else 72f
     return lerp(8f, expandedY, fraction)
 }
 

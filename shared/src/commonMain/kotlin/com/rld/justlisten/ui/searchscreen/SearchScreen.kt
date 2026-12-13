@@ -65,6 +65,8 @@ import com.rld.justlisten.viewmodel.screens.search.SearchScreenState
 import com.rld.justlisten.viewmodel.screens.search.SearchSeeAllType
 import com.rld.justlisten.viewmodel.screens.search.TrackItem
 import com.rld.justlisten.ui.actions.SearchScreenAction
+import com.rld.justlisten.ui.utils.PlatformBackHandler
+import com.rld.justlisten.navigation.LocalIosNavigationCallbacks
 import com.rld.justlisten.navigation.LocalNativeBottomOverlayPadding
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -77,7 +79,12 @@ fun SearchScreen(
     val focusManager = LocalFocusManager.current
     val scrollState = rememberScrollState(0)
     val bottomContentPadding = LocalNativeBottomOverlayPadding.current
+    val isRootSearchTab = LocalIosNavigationCallbacks.current != null
     var active by rememberSaveable { mutableStateOf(false) }
+
+    PlatformBackHandler(enabled = searchScreenState.seeAllType != SearchSeeAllType.NONE) {
+        onAction(SearchScreenAction.SeeAllClicked(SearchSeeAllType.NONE))
+    }
 
     Box(
         Modifier
@@ -103,14 +110,30 @@ fun SearchScreen(
                             onExpandedChange = { active = it },
                             placeholder = { Text("Search songs, artists, playlists...") },
                             leadingIcon = {
-                                IconButton(onClick = { onAction(SearchScreenAction.BackPressed(false)) }) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                                if (isRootSearchTab && !active) {
+                                    Icon(Icons.Default.Search, contentDescription = null)
+                                } else {
+                                    IconButton(
+                                        onClick = {
+                                            if (active) {
+                                                active = false
+                                                focusManager.clearFocus()
+                                            } else {
+                                                onAction(SearchScreenAction.BackPressed(false))
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = if (active) "Close search" else "Back"
+                                        )
+                                    }
                                 }
                             },
                             trailingIcon = {
                                 if (searchScreenState.searchFor.isNotEmpty()) {
                                     IconButton(onClick = { onAction(SearchScreenAction.QueryChanged("")) }) {
-                                        Icon(Icons.Default.Close, contentDescription = null)
+                                        Icon(Icons.Default.Close, contentDescription = "Clear search")
                                     }
                                 }
                             }
@@ -334,7 +357,7 @@ fun SeeAllSearchContainer(
                         }
                     }
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
+                        columns = GridCells.Adaptive(minSize = 160.dp),
                         state = gridState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
@@ -396,7 +419,7 @@ fun SeeAllSearchContainer(
                         }
                     }
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
+                        columns = GridCells.Adaptive(minSize = 112.dp),
                         state = gridState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(

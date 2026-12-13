@@ -46,7 +46,7 @@ fun AnimatedToolBar(
         IconButton(modifier = Modifier.weight(0.2f), onClick = { onBackPressed(true) }) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = null,
+                contentDescription = "Back",
             )
         }
         TextField(
@@ -89,7 +89,7 @@ fun AnimatedToolBar(
             }) {
             Icon(
                 imageVector = Icons.Default.Close,
-                contentDescription = null
+                contentDescription = "Clear search"
             )
         }
     }

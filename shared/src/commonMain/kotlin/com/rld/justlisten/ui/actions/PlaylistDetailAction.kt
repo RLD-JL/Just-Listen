@@ -21,6 +21,7 @@ sealed interface PlaylistDetailAction {
 
     data class DeletePlaylistClicked(val playlistName: String) : PlaylistDetailAction
     data class DeleteSongFromPlaylist(val songId: String) : PlaylistDetailAction
+    data class ReorderPlaylistSongs(val fromIndex: Int, val toIndex: Int) : PlaylistDetailAction
     data class EditPlaylistTitleClicked(val oldName: String, val newName: String) : PlaylistDetailAction
     
     data class ArtistClicked(

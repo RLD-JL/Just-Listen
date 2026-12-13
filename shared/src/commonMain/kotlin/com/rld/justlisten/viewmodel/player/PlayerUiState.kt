@@ -12,5 +12,6 @@ data class PlayerUiState(
     val playbackState: PlaybackState? = null,
     val showConnectPrompt: Boolean = false,
     val isAutoplayEnabled: Boolean = true,
-    val recommendedSongs: List<PlaylistItem> = emptyList()
+    val recommendedSongs: List<PlaylistItem> = emptyList(),
+    val playbackSpeed: Float = 1.0f,
 )

@@ -2,19 +2,37 @@ package com.rld.justlisten.ui.playlistscreen.components
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.fastForEachIndexed
+import androidx.compose.ui.unit.sp
 import com.rld.justlisten.datalayer.utils.Constants
-import com.rld.justlisten.viewmodel.screens.playlist.PlayListEnum
-import com.rld.justlisten.viewmodel.screens.playlist.PlaylistState
 import com.rld.justlisten.ui.theme.typography
+import com.rld.justlisten.viewmodel.screens.playlist.PlayListEnum
+import com.rld.justlisten.viewmodel.screens.playlist.PlaylistItem
+import com.rld.justlisten.viewmodel.screens.playlist.PlaylistState
+
+private data class CollectionSection(
+    val title: String,
+    val subtitle: String,
+    val actionText: String,
+    val playListEnum: PlayListEnum,
+    val query: String,
+    val items: List<PlaylistItem>,
+    val lastIndexReached: Boolean,
+    val isFeatured: Boolean
+)
 
 @Composable
 fun ListOfCollections(
@@ -27,82 +45,121 @@ fun ListOfCollections(
     currentlyPlayingPlaylistId: String? = null,
     isPlaying: Boolean = false
 ) {
-    val list = remember {
-        mutableListOf(
-            "Trending Now",
-            "Essential ${Constants.list[playlistState.queryIndex]}",
-            "Hot ${Constants.list[playlistState.queryIndex2]}"
+    val genre1 = Constants.list.getOrElse(playlistState.queryIndex) { Constants.list.first() }
+    val genre2 = Constants.list.getOrElse(playlistState.queryIndex2) { Constants.list.last() }
+
+    val sections = remember(
+        playlistState.playlistItems,
+        playlistState.remixPlaylist,
+        playlistState.hotPlaylist,
+        playlistState.lastFetchPlaylist,
+        playlistState.lastFetchRemix,
+        playlistState.lastFetchHot,
+        genre1,
+        genre2
+    ) {
+        listOf(
+            CollectionSection(
+                title = "Trending Now",
+                subtitle = "Popular playlists on Audius",
+                actionText = "See all",
+                playListEnum = PlayListEnum.TOP_PLAYLIST,
+                query = "",
+                items = playlistState.playlistItems,
+                lastIndexReached = playlistState.lastFetchPlaylist,
+                isFeatured = true
+            ),
+            CollectionSection(
+                title = "Essential $genre1",
+                subtitle = "Curated $genre1 collections",
+                actionText = "Explore",
+                playListEnum = PlayListEnum.REMIX,
+                query = genre1,
+                items = playlistState.remixPlaylist,
+                lastIndexReached = playlistState.lastFetchRemix,
+                isFeatured = false
+            ),
+            CollectionSection(
+                title = "Hot $genre2",
+                subtitle = "Fresh $genre2 playlists",
+                actionText = "Explore",
+                playListEnum = PlayListEnum.HOT,
+                query = genre2,
+                items = playlistState.hotPlaylist,
+                lastIndexReached = playlistState.lastFetchHot,
+                isFeatured = false
+            )
         )
     }
-    list.fastForEachIndexed { index, item ->
-        val playListEnum = when (index) {
-            0 -> PlayListEnum.TOP_PLAYLIST
-            1 -> PlayListEnum.REMIX
-            else -> PlayListEnum.HOT
+
+    sections.forEachIndexed { idx, section ->
+        if (section.items.isEmpty()) return@forEachIndexed
+
+        if (idx > 0) {
+            Spacer(modifier = Modifier.height(18.dp))
         }
-        val query = when (index) {
-            0 -> ""
-            1 -> Constants.list[playlistState.queryIndex]
-            else -> Constants.list[playlistState.queryIndex2]
-        }
-        
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(start = 16.dp, end = 12.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = item,
-                style = typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            val actionText = if (index == 0) "See all" else "Explore"
-            Text(
-                text = actionText,
-                style = typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.clickable {
-                    onSeeAllClicked(item, playListEnum, query)
-                }
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = section.title,
+                    style = typography.titleLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.2).sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = section.subtitle,
+                    style = typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable {
+                        onSeeAllClicked(section.title, section.playListEnum, section.query)
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = section.actionText,
+                    style = typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = section.actionText,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
-        
-        when (index) {
-            0 -> PlaylistRow(
-                playlist = playlistState.playlistItems,
-                lasItemReached = lasItemReached,
-                playlistEnum = PlayListEnum.TOP_PLAYLIST,
-                onPlaylistClicked = onPlaylistClicked,
-                lastIndexReached = playlistState.lastFetchPlaylist,
-                onArtistClicked = onArtistClicked,
-                currentPlayingSongId = currentPlayingSongId,
-                currentlyPlayingPlaylistId = currentlyPlayingPlaylistId,
-                isPlaying = isPlaying
-            )
-            1 -> PlaylistRow(
-                playlist = playlistState.remixPlaylist,
-                lasItemReached = lasItemReached,
-                playlistEnum = PlayListEnum.REMIX,
-                onPlaylistClicked = onPlaylistClicked,
-                lastIndexReached = playlistState.lastFetchRemix,
-                onArtistClicked = onArtistClicked,
-                currentPlayingSongId = currentPlayingSongId,
-                currentlyPlayingPlaylistId = currentlyPlayingPlaylistId,
-                isPlaying = isPlaying
-            )
-            2 -> PlaylistRow(
-                playlist = playlistState.hotPlaylist,
-                lasItemReached = lasItemReached,
-                playlistEnum = PlayListEnum.HOT,
-                onPlaylistClicked = onPlaylistClicked,
-                lastIndexReached = playlistState.lastFetchHot,
-                onArtistClicked = onArtistClicked,
-                currentPlayingSongId = currentPlayingSongId,
-                currentlyPlayingPlaylistId = currentlyPlayingPlaylistId,
-                isPlaying = isPlaying
-            )
-        }
+
+        PlaylistRow(
+            playlist = section.items,
+            lasItemReached = lasItemReached,
+            playlistEnum = section.playListEnum,
+            onPlaylistClicked = onPlaylistClicked,
+            lastIndexReached = section.lastIndexReached,
+            onArtistClicked = onArtistClicked,
+            currentPlayingSongId = currentPlayingSongId,
+            currentlyPlayingPlaylistId = currentlyPlayingPlaylistId,
+            isPlaying = isPlaying,
+            isFeatured = section.isFeatured
+        )
     }
 }

@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rld.justlisten.navigation.LocalNativeBottomOverlayPadding
 import com.rld.justlisten.viewmodel.screens.settings.SettingsState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -36,14 +37,15 @@ fun CrossfadeSettingsSheet(
     coroutineScope: CoroutineScope
 ) {
     val styles = listOf("Smooth Blend", "Radio Segue", "Compressed")
+    val bottomOverlayPadding = LocalNativeBottomOverlayPadding.current
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 8.dp, bottom = 24.dp)
-            .navigationBarsPadding(),
+            .padding(top = 8.dp, bottom = 24.dp + bottomOverlayPadding)
+            .then(if (bottomOverlayPadding == 0.dp) Modifier.navigationBarsPadding() else Modifier),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -247,12 +249,12 @@ fun CrossfadeSettingsSheet(
                                 text = descHeader,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = descBody,
                                 fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
                                 lineHeight = 16.sp
                             )
                         }

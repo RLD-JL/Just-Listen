@@ -55,6 +55,11 @@ fun LibraryScreenHost(navController: NavHostController) {
                     action.artistId,
                     action.artistName
                 )
+                is LibraryScreenAction.AddLocalTracksToPlaylist -> viewModel.addTracksToPlaylist(
+                    playlistName = action.playlistName,
+                    tracks = action.tracks,
+                    createNewPlaylist = action.createNewPlaylist
+                )
             }
         }
     )

@@ -49,6 +49,7 @@ data class PlaylistItem(
     override val duration = _data.duration
     override val userId = _data.user.id
     override val isVerified = _data.user.isVerified
+    override val isDownloadable = _data.canDownloadOffline
     val releaseDate = _data.releaseDate
 }
 

@@ -1,16 +1,26 @@
 package com.rld.justlisten.media
 
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import com.rld.justlisten.media.exoplayer.MusicServiceConnection
 import com.rld.justlisten.datalayer.repositories.FavoritesRepository
-import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.launch
-
 import com.rld.justlisten.datalayer.repositories.PlaylistRepository
-import com.rld.justlisten.viewmodel.screens.search.TrackItem
+import com.rld.justlisten.media.exoplayer.MusicServiceConnection
 import com.rld.justlisten.viewmodel.screens.playlist.PlaylistItem
+import com.rld.justlisten.viewmodel.screens.search.TrackItem
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 class AndroidMusicPlayer(
     val musicServiceConnection: MusicServiceConnection,
@@ -34,6 +44,9 @@ class AndroidMusicPlayer(
 
     private val _networkError = MutableStateFlow(false)
     override val networkError: StateFlow<Boolean> = _networkError.asStateFlow()
+
+    private val _playbackSpeed = MutableStateFlow(1.0f)
+    override val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
 
     private val favoriteIds = MutableStateFlow<Set<String>>(emptySet())
     private var positionJob: Job? = null
@@ -70,6 +83,9 @@ class AndroidMusicPlayer(
             musicServiceConnection.networkError.collect { _networkError.value = it }
         }
         scope.launch {
+            musicServiceConnection.playbackSpeed.collect { _playbackSpeed.value = it }
+        }
+        scope.launch {
             combine(
                 musicServiceConnection.playbackState,
                 musicServiceConnection.playWhenReady,
@@ -78,7 +94,10 @@ class AndroidMusicPlayer(
                 favoriteIds
             ) { state, _, mediaItem, playlist, _ ->
                 updateState(state, mediaItem)
-                _currentPlaylist.value = playlist.mapNotNull { mapMetadata(it) }
+                val activeId = mediaItem?.mediaId
+                _currentPlaylist.value = playlist.mapNotNull { item ->
+                    mapMetadata(item, isCurrentTrack = (item.mediaId == activeId))
+                }
             }.collect()
         }
 
@@ -103,7 +122,6 @@ class AndroidMusicPlayer(
                 }
             }
         }
-
     }
 
     override fun play() = commands.submit { it.play() }
@@ -113,8 +131,31 @@ class AndroidMusicPlayer(
     override fun skipToPrevious() = commands.submit { it.seekToPrevious() }
 
     override fun seekTo(position: Long) = commands.submit {
-        it.seekTo(position)
-        _playbackPosition.value = position
+        val target = position.coerceAtLeast(0L)
+        it.seekTo(target)
+        _playbackPosition.value = target
+    }
+
+    override fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.5f)
+        _playbackSpeed.value = clamped
+        commands.submit { controller ->
+            controller.setPlaybackSpeed(clamped)
+        }
+    }
+
+    override fun skipBy(deltaMs: Long) {
+        commands.submit { controller ->
+            val currentPos = controller.currentPosition.coerceAtLeast(0L)
+            val duration = controller.duration
+            val target = if (duration > 0L && duration != C.TIME_UNSET) {
+                (currentPos + deltaMs).coerceIn(0L, duration)
+            } else {
+                (currentPos + deltaMs).coerceAtLeast(0L)
+            }
+            controller.seekTo(target)
+            _playbackPosition.value = target
+        }
     }
 
     override fun setShuffleModeEnabled(enabled: Boolean) = commands.submit {
@@ -227,6 +268,13 @@ class AndroidMusicPlayer(
     override fun removeTrack(index: Int) {
         commands.submit { controller ->
             if (index in 0 until controller.mediaItemCount) {
+                val source = musicServiceConnection.musicSource
+                if (index in source.playlist.indices) {
+                    source.playlist = source.playlist.toMutableList().apply { removeAt(index) }
+                }
+                if (index in source.songs.indices) {
+                    source.songs = source.songs.toMutableList().apply { removeAt(index) }
+                }
                 controller.removeMediaItem(index)
             }
         }
@@ -235,6 +283,20 @@ class AndroidMusicPlayer(
     override fun moveTrack(fromIndex: Int, toIndex: Int) {
         commands.submit { controller ->
             if (fromIndex in 0 until controller.mediaItemCount && toIndex in 0 until controller.mediaItemCount) {
+                if (fromIndex == toIndex) return@submit
+                val source = musicServiceConnection.musicSource
+                if (fromIndex in source.playlist.indices && toIndex in source.playlist.indices) {
+                    source.playlist = source.playlist.toMutableList().apply {
+                        val moved = removeAt(fromIndex)
+                        add(toIndex, moved)
+                    }
+                }
+                if (fromIndex in source.songs.indices && toIndex in source.songs.indices) {
+                    source.songs = source.songs.toMutableList().apply {
+                        val moved = removeAt(fromIndex)
+                        add(toIndex, moved)
+                    }
+                }
                 controller.moveMediaItem(fromIndex, toIndex)
             }
         }
@@ -248,7 +310,7 @@ class AndroidMusicPlayer(
             controller.addMediaItems(mediaItems)
         }
     }
-    
+
     // Helper to update internal state from MusicServiceConnection
     private fun updateState(state: Int, mediaItem: MediaItem?) {
         if (!musicServiceConnection.isConnected.value) return
@@ -257,12 +319,12 @@ class AndroidMusicPlayer(
         _playbackState.value = PlaybackState(
             status = mapStatus(state),
             currentPosition = currentPosition,
-            currentMedia = mapMetadata(mediaItem),
+            currentMedia = mapMetadata(mediaItem, isCurrentTrack = true),
             isShuffleModeEnabled = musicServiceConnection.mediaController?.shuffleModeEnabled ?: false,
             repeatMode = mapRepeatMode(musicServiceConnection.mediaController?.repeatMode ?: Player.REPEAT_MODE_OFF)
         )
     }
-    
+
     private fun mapStatus(state: Int): PlaybackStatus = when (state) {
         Player.STATE_READY -> if (musicServiceConnection.mediaController?.playWhenReady == true) PlaybackStatus.PLAYING else PlaybackStatus.PAUSED
         Player.STATE_BUFFERING -> PlaybackStatus.BUFFERING
@@ -270,17 +332,33 @@ class AndroidMusicPlayer(
         Player.STATE_ENDED -> PlaybackStatus.STOPPED
         else -> PlaybackStatus.IDLE
     }
-    
-    private fun mapMetadata(mediaItem: MediaItem?): MediaMetadata? {
+
+    private fun mapMetadata(mediaItem: MediaItem?, isCurrentTrack: Boolean = false): MediaMetadata? {
         if (mediaItem == null) return null
         val id = mediaItem.mediaId
         val metadata = mediaItem.mediaMetadata
         val originalSong = musicServiceConnection.musicSource.playlist.find { it.id == id }
+
+        val itemDurationMs = metadata.durationMs?.takeIf { it > 0L }
+            ?: metadata.extras?.getLong(EXTRA_DURATION_MS, 0L)?.takeIf { it > 0L }
+            ?: ((originalSong?.duration ?: 0).toLong() * 1000L)
+
+        val resolvedDurationMs = if (isCurrentTrack) {
+            val controllerDuration = musicServiceConnection.mediaController?.duration ?: C.TIME_UNSET
+            if (controllerDuration > 0L && controllerDuration != C.TIME_UNSET) {
+                controllerDuration
+            } else {
+                itemDurationMs
+            }
+        } else {
+            itemDurationMs
+        }
+
         return MediaMetadata(
             id = id,
             title = metadata.title?.toString() ?: "",
             artist = metadata.artist?.toString() ?: "",
-            duration = musicServiceConnection.mediaController?.duration ?: 0L,
+            duration = resolvedDurationMs,
             artworkUrl = metadata.artworkUri?.toString(),
             lowResArtworkUrl = metadata.artworkUri?.toString(),
             isFavorite = favoriteIds.value.contains(id),
@@ -289,10 +367,11 @@ class AndroidMusicPlayer(
             favoriteCount = originalSong?.favoriteCount ?: 0,
             commentCount = originalSong?.commentCount ?: 0,
             playCount = originalSong?.playCount ?: 0,
-            artistId = originalSong?.userId ?: ""
+            artistId = originalSong?.userId ?: "",
+            isDownloadable = originalSong?.isDownloadable ?: false
         )
     }
-    
+
     private fun mapRepeatMode(mode: Int): RepeatMode = when (mode) {
         Player.REPEAT_MODE_ONE -> RepeatMode.ONE
         Player.REPEAT_MODE_ALL -> RepeatMode.ALL

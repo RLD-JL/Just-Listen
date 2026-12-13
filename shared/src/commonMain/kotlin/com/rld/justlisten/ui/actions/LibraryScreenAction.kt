@@ -41,4 +41,10 @@ sealed interface LibraryScreenAction {
         val artistId: String,
         val artistName: String
     ) : LibraryScreenAction
+
+    data class AddLocalTracksToPlaylist(
+        val playlistName: String,
+        val tracks: List<com.rld.justlisten.viewmodel.screens.playlist.PlaylistItem>,
+        val createNewPlaylist: Boolean = false
+    ) : LibraryScreenAction
 }

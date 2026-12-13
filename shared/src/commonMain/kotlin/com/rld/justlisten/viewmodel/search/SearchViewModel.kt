@@ -7,6 +7,7 @@ import com.rld.justlisten.navigation.Route
 import com.rld.justlisten.viewmodel.BaseScreenViewModel
 import com.rld.justlisten.viewmodel.screens.search.SearchScreenState
 import com.rld.justlisten.viewmodel.screens.search.SearchSeeAllType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +25,8 @@ class SearchViewModel(
     val searchState: StateFlow<SearchScreenState> = _searchState.asStateFlow()
 
     private var autocompleteJob: Job? = null
+    private var searchSubmitJob: Job? = null
+    private var seeAllJob: Job? = null
 
     init {
         loadSearchHistory()
@@ -52,6 +55,8 @@ class SearchViewModel(
         
         autocompleteJob?.cancel()
         if (query.isBlank()) {
+            searchSubmitJob?.cancel()
+            seeAllJob?.cancel()
             _searchState.update {
                 it.copy(
                     searchResultTracks = emptyList(),
@@ -86,6 +91,8 @@ class SearchViewModel(
                         isAutocompleteLoading = false
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _searchState.update { it.copy(isAutocompleteLoading = false) }
             }
@@ -95,7 +102,9 @@ class SearchViewModel(
     fun onSearchSubmitted(query: String) {
         if (query.isBlank()) return
         autocompleteJob?.cancel()
-        viewModelScope.launch {
+        searchSubmitJob?.cancel()
+        seeAllJob?.cancel()
+        searchSubmitJob = viewModelScope.launch {
             _searchState.update {
                 it.copy(
                     isLoading = true,
@@ -124,6 +133,8 @@ class SearchViewModel(
                         listOfSearches = searchRepository.getSearchList()
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _searchState.update { it.copy(isLoading = false) }
             }
@@ -131,6 +142,7 @@ class SearchViewModel(
     }
 
     fun onSeeAllClicked(type: SearchSeeAllType) {
+        seeAllJob?.cancel()
         if (type == SearchSeeAllType.NONE) {
             _searchState.update {
                 it.copy(
@@ -152,7 +164,7 @@ class SearchViewModel(
                 seeAllTracks = emptyList(),
                 seeAllPlaylists = emptyList(),
                 seeAllUsers = emptyList(),
-                isSeeAllLoading = true,
+                isSeeAllLoading = false,
                 seeAllOffset = 0,
                 seeAllLastItemReached = false
             )
@@ -163,9 +175,14 @@ class SearchViewModel(
 
     fun loadMoreSeeAllItems() {
         val currentState = _searchState.value
-        if (currentState.seeAllLastItemReached || currentState.seeAllType == SearchSeeAllType.NONE) return
+        if (
+            seeAllJob?.isActive == true ||
+            currentState.isSeeAllLoading ||
+            currentState.seeAllLastItemReached ||
+            currentState.seeAllType == SearchSeeAllType.NONE
+        ) return
         
-        viewModelScope.launch {
+        seeAllJob = viewModelScope.launch {
             _searchState.update { it.copy(isSeeAllLoading = true) }
             val query = currentState.searchFor
             val offset = currentState.seeAllOffset
@@ -210,6 +227,8 @@ class SearchViewModel(
                         _searchState.update { it.copy(isSeeAllLoading = false) }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _searchState.update { it.copy(isSeeAllLoading = false) }
             }

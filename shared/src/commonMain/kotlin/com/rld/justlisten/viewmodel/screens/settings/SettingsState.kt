@@ -33,7 +33,10 @@ data class SettingsState(
     val eqBands: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
     val isCrossfadeEnabled: Boolean = false,
     val crossfadeDurationSeconds: Double = 5.0,
-    val crossfadeStyle: String = "Radio Segue",
+    val crossfadeStyle: String = "Smooth Blend",
     val isVolumeNormalizationEnabled: Boolean = false,
+    val wifiOnlyPreload: Boolean = false,
+    val wifiOnlyDownload: Boolean = true,
+    val playbackSpeed: Float = 1.0f,
     val useLiquidGlassNavigation: Boolean = true,
 ) : ScreenState

@@ -1,5 +1,6 @@
 package com.rld.justlisten.datalayer.models
 
+import com.rld.justlisten.datalayer.webservices.AudiusHostProvider
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -16,14 +17,15 @@ data class SongIconList (
     }
 }
 
-fun String.toReliableAudiusUrl(): String {
-    if (this.isBlank()) return ""
-    val contentIndex = this.indexOf("/content/")
-    if (contentIndex != -1) {
-        // Audius may return the URL of the track's original content node. Those
-        // hosts can be temporarily unavailable even though the artwork still
-        // exists. The public creator-node endpoint resolves the same content ID.
-        return "https://creatornode.audius.co" + this.substring(contentIndex)
-    }
-    return this
-}
+fun String.toReliableAudiusUrl(): String =
+    toReliableAudiusUrl(AudiusHostProvider.shared)
+
+fun String.toReliableAudiusUrl(hostProvider: AudiusHostProvider): String =
+    hostProvider.resolveContentUrl(this)
+
+fun String.toAudiusFallbackUrls(): List<String> =
+    toAudiusFallbackUrls(AudiusHostProvider.shared)
+
+fun String.toAudiusFallbackUrls(hostProvider: AudiusHostProvider): List<String> =
+    hostProvider.contentFallbackUrls(this)
+

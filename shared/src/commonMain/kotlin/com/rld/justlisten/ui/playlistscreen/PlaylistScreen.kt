@@ -26,7 +26,12 @@ fun PlaylistScreen(
     playlistState: PlaylistState,
     onAction: (PlaylistScreenAction) -> Unit
 ) {
-    if (playlistState.isLoading) {
+    val hasContent = playlistState.playlistItems.isNotEmpty() ||
+        playlistState.tracksList.isNotEmpty() ||
+        playlistState.remixPlaylist.isNotEmpty() ||
+        playlistState.hotPlaylist.isNotEmpty()
+
+    if (playlistState.isLoading && !hasContent) {
         LoadingScreen()
     } else {
         val scrollState = rememberScrollState(0)

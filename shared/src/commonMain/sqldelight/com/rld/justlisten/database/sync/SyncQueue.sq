@@ -7,16 +7,23 @@ CREATE TABLE SyncQueue (
     userId TEXT NOT NULL,
     payload TEXT,
     errorMessage TEXT,
-    retryCount INTEGER AS Int NOT NULL DEFAULT 0
+    retryCount INTEGER AS Int NOT NULL DEFAULT 0,
+    lastError TEXT,
+    status TEXT NOT NULL DEFAULT 'PENDING'
 );
 
+CREATE INDEX IF NOT EXISTS idx_syncqueue_user ON SyncQueue(userId, status, id);
+
 getPendingTasks:
-SELECT * FROM SyncQueue WHERE userId = :userId ORDER BY id ASC;
+SELECT * FROM SyncQueue WHERE userId = :userId AND status = 'PENDING' ORDER BY id ASC;
 
 getPendingFavoriteTasks:
 SELECT * FROM SyncQueue
-WHERE userId = :userId AND actionType IN ('FAVORITE', 'UNFAVORITE')
+WHERE userId = :userId AND status = 'PENDING' AND actionType IN ('FAVORITE', 'UNFAVORITE')
 ORDER BY id ASC;
+
+getDeadLetterTasks:
+SELECT * FROM SyncQueue WHERE userId = :userId AND status = 'DEAD_LETTER' ORDER BY id ASC;
 
 insertTask:
 INSERT INTO SyncQueue(actionType, targetId, userId, payload, errorMessage, retryCount)
@@ -26,7 +33,17 @@ deleteTask:
 DELETE FROM SyncQueue WHERE id = :id;
 
 updateTaskError:
-UPDATE SyncQueue SET errorMessage = :errorMessage, retryCount = :retryCount WHERE id = :id;
+UPDATE SyncQueue SET errorMessage = :errorMessage, lastError = :errorMessage, retryCount = :retryCount WHERE id = :id;
+
+incrementRetryCount:
+UPDATE SyncQueue
+SET retryCount = retryCount + 1, lastError = :lastError, errorMessage = :lastError
+WHERE id = :id;
+
+markDeadLetter:
+UPDATE SyncQueue
+SET status = 'DEAD_LETTER', lastError = :lastError, errorMessage = :lastError
+WHERE id = :id;
 
 getTasksByTarget:
 SELECT * FROM SyncQueue
@@ -42,6 +59,9 @@ deleteFavoriteTasksByTarget:
 DELETE FROM SyncQueue
 WHERE userId = :userId AND targetId = :targetId
   AND actionType IN ('FAVORITE', 'UNFAVORITE');
+
+deleteByUserId:
+DELETE FROM SyncQueue WHERE userId = :userId;
 
 deleteAllTasks:
 DELETE FROM SyncQueue;

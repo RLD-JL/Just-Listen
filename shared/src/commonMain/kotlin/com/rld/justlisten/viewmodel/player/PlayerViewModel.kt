@@ -1,37 +1,45 @@
 package com.rld.justlisten.viewmodel.player
 
 import androidx.lifecycle.viewModelScope
+import com.rld.justlisten.LocalDb
 import com.rld.justlisten.database.addplaylistscreen.AddPlaylist
+import com.rld.justlisten.datalayer.localdb.playback.decodePersistedQueue
+import com.rld.justlisten.datalayer.localdb.playback.encodePersistedQueue
+import com.rld.justlisten.datalayer.localdb.playback.getPlaybackSession
+import com.rld.justlisten.datalayer.localdb.playback.savePlaybackSession
+import com.rld.justlisten.datalayer.localdb.playback.toPersistedQueueItem
+import com.rld.justlisten.datalayer.localdb.playback.toPlaylistItem
 import com.rld.justlisten.datalayer.models.SongIconList
 import com.rld.justlisten.datalayer.models.UserModel
+import com.rld.justlisten.datalayer.repositories.AuthRepository
 import com.rld.justlisten.datalayer.repositories.FavoritesRepository
+import com.rld.justlisten.datalayer.repositories.FeedRepository
 import com.rld.justlisten.datalayer.repositories.LibraryRepository
+import com.rld.justlisten.datalayer.repositories.PlaylistRepository
+import com.rld.justlisten.datalayer.repositories.SessionState
+import com.rld.justlisten.datalayer.repositories.SettingsRepository
+import com.rld.justlisten.datalayer.repositories.SyncRepository
 import com.rld.justlisten.media.MusicPlayer
 import com.rld.justlisten.media.PlaybackStatus
-import com.rld.justlisten.viewmodel.BaseScreenViewModel
+import com.rld.justlisten.media.RepeatMode
 import com.rld.justlisten.ui.actions.PlayerAction
+import com.rld.justlisten.ui.utils.getCurrentTimeMs
+import com.rld.justlisten.viewmodel.BaseScreenViewModel
+import com.rld.justlisten.viewmodel.screens.playlist.PlaylistItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.ensureActive
-
-import com.rld.justlisten.datalayer.repositories.AuthRepository
-
-import com.rld.justlisten.datalayer.repositories.PlaylistRepository
-
-import com.rld.justlisten.datalayer.repositories.FeedRepository
-import com.rld.justlisten.datalayer.repositories.SettingsRepository
-import com.rld.justlisten.datalayer.repositories.SessionState
-import com.rld.justlisten.datalayer.repositories.SyncRepository
-import com.rld.justlisten.viewmodel.screens.playlist.PlaylistItem
-import kotlinx.coroutines.IO
+import kotlinx.coroutines.withContext
 
 class PlayerViewModel(
     private val favoritesRepository: FavoritesRepository,
@@ -43,13 +51,20 @@ class PlayerViewModel(
     private val settingsRepository: SettingsRepository,
     private val syncRepository: SyncRepository,
     private val ioDispatcher: CoroutineDispatcher,
+    private val localDb: LocalDb? = null,
 ) : BaseScreenViewModel() {
 
-    private var fetchDetailsJob: kotlinx.coroutines.Job? = null
-    private var recommendationsJob: kotlinx.coroutines.Job? = null
+    private var fetchDetailsJob: Job? = null
+    private var recommendationsJob: Job? = null
+    private var persistSessionJob: Job? = null
     private var recommendationsGeneration = 0L
     private val _recommendedSongs = MutableStateFlow<List<PlaylistItem>>(emptyList())
     private val _isAutoplayEnabled = MutableStateFlow(true)
+    private val _playbackSpeed = MutableStateFlow(1.0f)
+    private var userToggledAutoplay = false
+    private var userChangedSpeed = false
+    private var sessionRestoreAttempted = false
+    private var lastSessionPersistTimeMs = 0L
     private var recommendedOffset = 0
     private val autoplayedTrackIds = mutableSetOf<String>()
     private var playNextWhenRecommendationsLoaded = false
@@ -62,21 +77,38 @@ class PlayerViewModel(
     private val repostOperations = mutableMapOf<String, RepostOperation>()
 
     init {
-        viewModelScope.launch(ioDispatcher) {
-            val settings = settingsRepository.getSettingsInfo()
-            _isAutoplayEnabled.value = settings.isOngoingStreamEnabled
+        viewModelScope.launch {
+            val settings = withContext(ioDispatcher) {
+                settingsRepository.getSettingsInfo()
+            }
+            if (!userToggledAutoplay) {
+                _isAutoplayEnabled.value = settings.isOngoingStreamEnabled
+            }
+            val savedSpeed = settings.playbackSpeed.toFloat().coerceIn(0.5f, 2.0f)
+            if (!userChangedSpeed) {
+                _playbackSpeed.value = savedSpeed
+                if (savedSpeed != 1.0f) {
+                    musicPlayer.setPlaybackSpeed(savedSpeed)
+                }
+            }
+            restorePlaybackSessionIfIdle()
         }
 
         viewModelScope.launch {
             var lastTrackId: String? = null
             var lastPlayedTrackId: String? = null
+            var lastStatus: PlaybackStatus? = null
+            var lastShuffle: Boolean? = null
+            var lastRepeat: RepeatMode? = null
             musicPlayer.playbackState.collect { state ->
                 val media = state.currentMedia
                 val trackId = media?.id
+                var shouldPersistSession = false
                 if (trackId != null) {
                     lastPlayedTrackId = trackId
                     if (trackId != lastTrackId) {
                         lastTrackId = trackId
+                        shouldPersistSession = true
                         fetchDetailsJob?.cancel()
                         fetchDetailsJob = viewModelScope.launch {
                             kotlinx.coroutines.delay(500)
@@ -94,6 +126,8 @@ class PlayerViewModel(
                                         artistId = details.user.id
                                     )
                                 }
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 // Ignore API fetch errors (e.g. offline)
                             }
@@ -106,17 +140,131 @@ class PlayerViewModel(
                     }
                 }
 
+                if (
+                    (state.status == PlaybackStatus.PAUSED || state.status == PlaybackStatus.STOPPED) &&
+                    lastStatus != state.status
+                ) {
+                    shouldPersistSession = true
+                }
+                if (lastShuffle != null && lastShuffle != state.isShuffleModeEnabled) {
+                    shouldPersistSession = true
+                }
+                if (lastRepeat != null && lastRepeat != state.repeatMode) {
+                    shouldPersistSession = true
+                }
+                lastStatus = state.status
+                lastShuffle = state.isShuffleModeEnabled
+                lastRepeat = state.repeatMode
+
+                if (shouldPersistSession) {
+                    persistPlaybackSession(force = true)
+                }
+
                 if (state.status == PlaybackStatus.STOPPED) {
                     val playlist = musicPlayer.currentPlaylist.value
                     val lastTrackInPlaylist = playlist.lastOrNull()
-                    if (
-                        _isAutoplayEnabled.value &&
-                        lastTrackInPlaylist != null &&
-                        lastTrackInPlaylist.id == lastPlayedTrackId
-                    ) {
+                    val shouldTriggerAutoplay = _isAutoplayEnabled.value &&
+                        state.repeatMode != RepeatMode.ALL &&
+                        playlist.isNotEmpty() &&
+                        (state.isShuffleModeEnabled || lastTrackInPlaylist?.id == lastPlayedTrackId)
+                    if (shouldTriggerAutoplay) {
                         playNextAutoplaySong()
                     }
                 }
+            }
+        }
+
+        if (localDb != null) {
+            viewModelScope.launch {
+                musicPlayer.playbackPosition.collect {
+                    if (musicPlayer.playbackState.value.status == PlaybackStatus.PLAYING) {
+                        persistPlaybackSession(force = false)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun restorePlaybackSessionIfIdle() {
+        val db = localDb ?: return
+        try {
+            val session = withContext(ioDispatcher) {
+                db.getPlaybackSession()
+            }
+            if (session != null) {
+                val persistedQueue = decodePersistedQueue(session.queueJson)
+                val currentPlayback = musicPlayer.playbackState.value
+                val isNothingPlaying = currentPlayback.status == PlaybackStatus.IDLE &&
+                    currentPlayback.currentMedia == null &&
+                    musicPlayer.currentPlaylist.value.isEmpty()
+                if (persistedQueue.isNotEmpty() && isNothingPlaying) {
+                    val safeIndex = session.currentIndex.toInt().coerceIn(0, persistedQueue.lastIndex)
+                    val targetTrack = persistedQueue[safeIndex]
+                    val items = persistedQueue.map { it.toPlaylistItem() }
+                    val repeatMode = RepeatMode.entries.firstOrNull { it.name == session.repeatMode } ?: RepeatMode.NONE
+                    val restoredSpeed = session.playbackSpeed.toFloat().coerceIn(0.5f, 2.0f)
+
+                    musicPlayer.setShuffleModeEnabled(session.isShuffleEnabled)
+                    musicPlayer.setRepeatMode(repeatMode)
+                    if (!userChangedSpeed) {
+                        _playbackSpeed.value = restoredSpeed
+                        musicPlayer.setPlaybackSpeed(restoredSpeed)
+                    }
+                    musicPlayer.loadMedia(targetTrack.id, items)
+                    if (session.positionMs > 0L) {
+                        musicPlayer.seekTo(session.positionMs)
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Ignore corrupted or unavailable session state
+        } finally {
+            sessionRestoreAttempted = true
+        }
+    }
+
+    private fun persistPlaybackSession(force: Boolean = false) {
+        val db = localDb ?: return
+        if (!sessionRestoreAttempted) return
+        val now = getCurrentTimeMs()
+        if (!force && now - lastSessionPersistTimeMs < SESSION_PERSIST_INTERVAL_MS) return
+
+        val playlist = musicPlayer.currentPlaylist.value
+        if (playlist.isEmpty()) return
+
+        val playbackState = musicPlayer.playbackState.value
+        val currentMediaId = playbackState.currentMedia?.id
+        val currentIndex = if (currentMediaId != null) {
+            playlist.indexOfFirst { it.id == currentMediaId }.coerceAtLeast(0)
+        } else {
+            0
+        }
+        val positionMs = musicPlayer.playbackPosition.value.coerceAtLeast(0L)
+        val isShuffle = playbackState.isShuffleModeEnabled
+        val repeatMode = playbackState.repeatMode.name
+        val speed = _playbackSpeed.value.toDouble()
+        val persistedItems = playlist.take(MAX_PERSISTED_QUEUE_SIZE).map { it.toPersistedQueueItem() }
+
+        lastSessionPersistTimeMs = now
+        persistSessionJob?.cancel()
+        persistSessionJob = viewModelScope.launch(ioDispatcher) {
+            try {
+                val queueJson = encodePersistedQueue(persistedItems)
+                db.savePlaybackSession(
+                    queueJson = queueJson,
+                    currentIndex = currentIndex.toLong(),
+                    positionMs = positionMs,
+                    isShuffleEnabled = isShuffle,
+                    repeatMode = repeatMode,
+                    playbackSpeed = speed,
+                    updatedAt = now,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Best-effort session persistence
             }
         }
     }
@@ -180,8 +328,9 @@ class PlayerViewModel(
                     playNextWhenRecommendationsLoaded = false
                     playNextAutoplaySong()
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
                 // Ignore or log error
             }
         }
@@ -212,21 +361,37 @@ class PlayerViewModel(
             state.copy(currentPosition = 0)
         }.distinctUntilChanged(),
         _showConnectPrompt,
-        _isAutoplayEnabled,
+        combine(_isAutoplayEnabled, _playbackSpeed) { autoplay, speed -> autoplay to speed },
         _recommendedSongs
-    ) { addPlaylists, playbackState, showConnectPrompt, autoplayEnabled, recommended ->
+    ) { addPlaylists, playbackState, showConnectPrompt, (autoplayEnabled, playbackSpeed), recommended ->
         PlayerUiState(
             addPlaylistList = addPlaylists,
             playbackState = playbackState,
             showConnectPrompt = showConnectPrompt,
             isAutoplayEnabled = autoplayEnabled,
-            recommendedSongs = recommended
+            recommendedSongs = recommended,
+            playbackSpeed = playbackSpeed,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = PlayerUiState()
     )
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        userChangedSpeed = true
+        _playbackSpeed.value = clamped
+        musicPlayer.setPlaybackSpeed(clamped)
+        viewModelScope.launch(ioDispatcher) {
+            settingsRepository.updatePlaybackSpeed(clamped)
+        }
+        persistPlaybackSession(force = true)
+    }
+
+    fun skipBy(deltaMs: Long) {
+        musicPlayer.skipBy(deltaMs)
+    }
 
     fun onAction(action: PlayerAction) {
         when (action) {
@@ -255,16 +420,19 @@ class PlayerViewModel(
                 loadAddPlaylists()
             }
             PlayerAction.SkipNext -> {
+                val playbackState = musicPlayer.playbackState.value
                 val playlist = musicPlayer.currentPlaylist.value
-                val currentMedia = musicPlayer.playbackState.value.currentMedia
+                val currentMedia = playbackState.currentMedia
                 val currentIndex = playlist.indexOfFirst { it.id == currentMedia?.id }
-                viewModelScope.launch {
-                    val settings = kotlinx.coroutines.withContext(ioDispatcher) { settingsRepository.getSettingsInfo() }
-                    if (settings.isOngoingStreamEnabled && currentIndex == playlist.size - 1) {
-                        playNextAutoplaySong()
-                    } else {
-                        musicPlayer.skipToNext()
-                    }
+                val isAtNaturalEnd = currentIndex >= 0 && currentIndex == playlist.size - 1
+                val shouldAutoplay = _isAutoplayEnabled.value &&
+                    isAtNaturalEnd &&
+                    !playbackState.isShuffleModeEnabled &&
+                    playbackState.repeatMode != RepeatMode.ALL
+                if (shouldAutoplay) {
+                    playNextAutoplaySong()
+                } else {
+                    musicPlayer.skipToNext()
                 }
             }
             PlayerAction.SkipPrevious -> {
@@ -274,20 +442,10 @@ class PlayerViewModel(
                 // Update playback behavior immediately. Persistence should not
                 // create a window where the UI says autoplay is enabled but an
                 // ending queue still observes the previous database value.
+                userToggledAutoplay = true
                 _isAutoplayEnabled.value = action.enabled
                 viewModelScope.launch(ioDispatcher) {
-                    val settings = settingsRepository.getSettingsInfo()
-                    settingsRepository.saveSettingsInfo(
-                        hasNavigationSupportOn = settings.hasNavigationSupportOn,
-                        isDarkThemeOn = settings.isDarkThemeOn,
-                        palletColor = settings.palletColor,
-                        customPrimary = settings.customPrimary,
-                        customSecondary = settings.customSecondary,
-                        customBackground = settings.customBackground,
-                        customSurface = settings.customSurface,
-                        isFirstLaunch = settings.isFirstLaunch,
-                        isOngoingStreamEnabled = action.enabled
-                    )
+                    settingsRepository.updateAutoplayEnabled(action.enabled)
                 }
             }
             is PlayerAction.PlayRecommendedTrack -> {
@@ -302,6 +460,12 @@ class PlayerViewModel(
                     musicPlayer.playMedia(action.songId)
                     fetchRecommendations(action.songId)
                 }
+            }
+            is PlayerAction.SetPlaybackSpeed -> {
+                setPlaybackSpeed(action.speed)
+            }
+            is PlayerAction.SkipBy -> {
+                skipBy(action.deltaMs)
             }
             else -> Unit
         }
@@ -434,5 +598,10 @@ class PlayerViewModel(
                 artistId = media.artistId,
             )
         }
+    }
+
+    private companion object {
+        const val SESSION_PERSIST_INTERVAL_MS = 5_000L
+        const val MAX_PERSISTED_QUEUE_SIZE = 200
     }
 }
