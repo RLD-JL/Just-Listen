@@ -42,7 +42,7 @@ class SettingsViewModelTest {
     @BeforeTest
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
-        viewModel = SettingsViewModel(fakeSettingsRepo, fakeAuthRepo, fakeSyncRepo, apiClient)
+        viewModel = SettingsViewModel(fakeSettingsRepo, fakeAuthRepo, fakeSyncRepo, apiClient, ioDispatcher = testDispatcher)
     }
 
     @AfterTest
@@ -53,12 +53,6 @@ class SettingsViewModelTest {
     @Test
     fun testInitialState_LoadsFromRepository() = runTest(testDispatcher) {
         testDispatcher.scheduler.advanceUntilIdle()
-        var retries = 100
-        while (viewModel.settingsState.value.palletColor == "Pink" && retries > 0) {
-            delay(10)
-            testDispatcher.scheduler.runCurrent()
-            retries--
-        }
 
         val state = viewModel.settingsState.value
         assertEquals("Blue", state.palletColor)
@@ -69,21 +63,9 @@ class SettingsViewModelTest {
     @Test
     fun testDarkModeToggled() = runTest(testDispatcher) {
         testDispatcher.scheduler.advanceUntilIdle()
-        var retries = 100
-        while (viewModel.settingsState.value.palletColor == "Pink" && retries > 0) {
-            delay(10)
-            testDispatcher.scheduler.runCurrent()
-            retries--
-        }
 
         viewModel.onDarkModeToggled(false)
         testDispatcher.scheduler.advanceUntilIdle()
-
-        retries = 100
-        while (fakeSettingsRepo.getSettingsInfo().isDarkThemeOn && retries > 0) {
-            delay(10)
-            retries--
-        }
 
         val state = viewModel.settingsState.value
         assertEquals(false, state.isDarkThemeOn)
@@ -93,21 +75,9 @@ class SettingsViewModelTest {
     @Test
     fun testSupportToggled() = runTest(testDispatcher) {
         testDispatcher.scheduler.advanceUntilIdle()
-        var retries = 100
-        while (viewModel.settingsState.value.palletColor == "Pink" && retries > 0) {
-            delay(10)
-            testDispatcher.scheduler.runCurrent()
-            retries--
-        }
 
         viewModel.onSupportToggled(false)
         testDispatcher.scheduler.advanceUntilIdle()
-
-        retries = 100
-        while (fakeSettingsRepo.getSettingsInfo().hasNavigationSupportOn && retries > 0) {
-            delay(10)
-            retries--
-        }
 
         val state = viewModel.settingsState.value
         assertEquals(false, state.hasSupportNavigationOn)
@@ -117,21 +87,9 @@ class SettingsViewModelTest {
     @Test
     fun testPaletteSelected() = runTest(testDispatcher) {
         testDispatcher.scheduler.advanceUntilIdle()
-        var retries = 100
-        while (viewModel.settingsState.value.palletColor == "Pink" && retries > 0) {
-            delay(10)
-            testDispatcher.scheduler.runCurrent()
-            retries--
-        }
 
         viewModel.onPaletteSelected("Green")
         testDispatcher.scheduler.advanceUntilIdle()
-
-        retries = 100
-        while (fakeSettingsRepo.getSettingsInfo().palletColor != "Green" && retries > 0) {
-            delay(10)
-            retries--
-        }
 
         val state = viewModel.settingsState.value
         assertEquals("Green", state.palletColor)
@@ -156,13 +114,6 @@ class SettingsViewModelTest {
         viewModel.saveEqualizerPreview(true, "Rock", rockBands)
         testDispatcher.scheduler.advanceUntilIdle()
 
-        var retries = 100
-        while (!fakeSettingsRepo.getSettingsInfo().isEqEnabled && retries > 0) {
-            withContext(Dispatchers.Default) { delay(10) }
-            testDispatcher.scheduler.runCurrent()
-            retries--
-        }
-
         assertTrue(fakeSettingsRepo.getSettingsInfo().isEqEnabled)
         assertEquals("Rock", fakeSettingsRepo.getSettingsInfo().eqPreset)
         assertEquals(rockBands.joinToString(","), fakeSettingsRepo.getSettingsInfo().eqBands)
@@ -176,7 +127,7 @@ class SettingsViewModelTest {
                     userId = "user-id", name = "Listener", handle = "listener"))
             refreshSessionHandler = { true }
         }
-        val cachedViewModel = SettingsViewModel(fakeSettingsRepo, cachedAuth, fakeSyncRepo, apiClient)
+        val cachedViewModel = SettingsViewModel(fakeSettingsRepo, cachedAuth, fakeSyncRepo, apiClient, ioDispatcher = testDispatcher)
         runCurrent()
         assertEquals(1, cachedAuth.refreshSessionCalls)
         cachedViewModel.retrySessionRestoration()
@@ -219,6 +170,7 @@ class SettingsViewModelTest {
             restoringAuthRepository,
             fakeSyncRepo,
             apiClient,
+            ioDispatcher = testDispatcher,
         )
 
         runCurrent()
@@ -252,6 +204,7 @@ class SettingsViewModelTest {
             restoringAuthRepository,
             fakeSyncRepo,
             apiClient,
+            ioDispatcher = testDispatcher,
         )
 
         runCurrent()
@@ -325,7 +278,7 @@ class SettingsViewModelTest {
 
         val reloadStore = ViewModelStore()
         try {
-            val reloadedViewModel = SettingsViewModel(fakeSettingsRepo, fakeAuthRepo, fakeSyncRepo, apiClient)
+            val reloadedViewModel = SettingsViewModel(fakeSettingsRepo, fakeAuthRepo, fakeSyncRepo, apiClient, ioDispatcher = testDispatcher)
             reloadStore.put("reloaded", reloadedViewModel)
             awaitCondition { reloadedViewModel.settingsState.value.isSettingsLoaded }
 

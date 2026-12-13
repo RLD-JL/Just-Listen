@@ -9,6 +9,7 @@ import com.rld.justlisten.datalayer.webservices.ApiClient
 import com.rld.justlisten.viewmodel.BaseScreenViewModel
 import com.rld.justlisten.viewmodel.screens.settings.SettingsState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
@@ -29,6 +30,7 @@ class SettingsViewModel(
     private val syncRepository: SyncRepository,
     @Suppress("UNUSED_PARAMETER")
     private val apiClient: ApiClient? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : BaseScreenViewModel() {
     private data class EqualizerDraft(
         val enabled: Boolean,
@@ -93,13 +95,13 @@ class SettingsViewModel(
     private fun loadSettings() {
         viewModelScope.launch {
             try {
-                val saved = withContext(Dispatchers.IO) {
+                val saved = withContext(ioDispatcher) {
                     settingsRepository.getSettingsInfo()
                 }
-                val blocked = withContext(Dispatchers.IO) {
+                val blocked = withContext(ioDispatcher) {
                     settingsRepository.getBlockedUsers()
                 }
-                val hidden = withContext(Dispatchers.IO) {
+                val hidden = withContext(ioDispatcher) {
                     settingsRepository.getHiddenComments()
                 }
                 val bands = try {
@@ -150,7 +152,7 @@ class SettingsViewModel(
 
     private fun persistSettings() {
         com.rld.justlisten.ui.utils.setLiquidGlassNavigationEnabled(_settingsState.value.useLiquidGlassNavigation)
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             persistMutex.withLock {
                 val state = _settingsState.value
                 settingsRepository.saveAllSettings(
@@ -413,10 +415,10 @@ class SettingsViewModel(
 
     fun blockUser(userId: String, username: String) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            withContext(ioDispatcher) {
                 settingsRepository.blockUser(userId, username)
             }
-            val blocked = withContext(Dispatchers.IO) {
+            val blocked = withContext(ioDispatcher) {
                 settingsRepository.getBlockedUsers()
             }
             _settingsState.update { it.copy(blockedUsers = blocked) }
@@ -425,10 +427,10 @@ class SettingsViewModel(
 
     fun unblockUser(userId: String) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            withContext(ioDispatcher) {
                 settingsRepository.unblockUser(userId)
             }
-            val blocked = withContext(Dispatchers.IO) {
+            val blocked = withContext(ioDispatcher) {
                 settingsRepository.getBlockedUsers()
             }
             _settingsState.update { it.copy(blockedUsers = blocked) }
@@ -437,10 +439,10 @@ class SettingsViewModel(
 
     fun hideComment(commentId: String) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            withContext(ioDispatcher) {
                 settingsRepository.hideComment(commentId)
             }
-            val hidden = withContext(Dispatchers.IO) {
+            val hidden = withContext(ioDispatcher) {
                 settingsRepository.getHiddenComments()
             }
             _settingsState.update { it.copy(hiddenComments = hidden) }
@@ -449,10 +451,10 @@ class SettingsViewModel(
 
     fun unhideComment(commentId: String) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            withContext(ioDispatcher) {
                 settingsRepository.unhideComment(commentId)
             }
-            val hidden = withContext(Dispatchers.IO) {
+            val hidden = withContext(ioDispatcher) {
                 settingsRepository.getHiddenComments()
             }
             _settingsState.update { it.copy(hiddenComments = hidden) }

@@ -8,6 +8,7 @@ import com.rld.justlisten.viewmodel.BaseScreenViewModel
 import com.rld.justlisten.viewmodel.screens.library.LibraryState
 import com.rld.justlisten.viewmodel.screens.playlist.PlaylistItem
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
@@ -22,7 +23,8 @@ class LibraryViewModel(
     private val libraryRepository: LibraryRepository,
     private val favoritesRepository: FavoritesRepository,
     private val authRepository: com.rld.justlisten.datalayer.repositories.AuthRepository,
-    private val syncRepository: com.rld.justlisten.datalayer.repositories.SyncRepository
+    private val syncRepository: com.rld.justlisten.datalayer.repositories.SyncRepository,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : BaseScreenViewModel() {
 
     private val _libraryState = MutableStateFlow(LibraryState(isLoading = true))
@@ -97,7 +99,7 @@ class LibraryViewModel(
         statsLoadJob?.cancel()
         statsLoadJob = viewModelScope.launch {
             try {
-                val data = withContext(Dispatchers.IO) { fetchPlayHistoryStats() }
+                val data = withContext(ioDispatcher) { fetchPlayHistoryStats() }
                 _libraryState.update {
                     it.copy(
                         recentSongsItems = data.recent,
@@ -124,7 +126,7 @@ class LibraryViewModel(
         libraryLoadJob?.cancel()
         libraryLoadJob = viewModelScope.launch {
             try {
-                val data = withContext(Dispatchers.IO) {
+                val data = withContext(ioDispatcher) {
                     val stats = fetchPlayHistoryStats()
                     val favorites = favoritesRepository.getFavoritePlaylist().map { PlaylistItem(it, it.isFavorite) }
                     val playlistsCreated = libraryRepository.getAddPlaylist()
@@ -164,7 +166,7 @@ class LibraryViewModel(
         if (loadMoreMostPlayedJob?.isActive == true || _libraryState.value.lastMostPlayedIndexReached) return
         loadMoreMostPlayedJob = viewModelScope.launch {
             try {
-                val morePlayed = withContext(Dispatchers.IO) {
+                val morePlayed = withContext(ioDispatcher) {
                     libraryRepository.getMostPlayedSongsFromHistory(20, currentCount.toLong())
                         .map { PlaylistItem(it, it.isFavorite) }
                 }
@@ -292,7 +294,7 @@ class LibraryViewModel(
         if (loadMoreRecentJob?.isActive == true || _libraryState.value.lastIndexReached) return
         loadMoreRecentJob = viewModelScope.launch {
             try {
-                val recent = withContext(Dispatchers.IO) {
+                val recent = withContext(ioDispatcher) {
                     libraryRepository.getRecentSongs((currentCount + 20).toLong())
                         .map { PlaylistItem(it, it.isFavorite) }
                 }

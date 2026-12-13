@@ -53,7 +53,7 @@ class AddPlaylistViewModelTest {
     }
 
     private fun createViewModel(): AddPlaylistViewModel {
-        return AddPlaylistViewModel(libraryRepo).also {
+        return AddPlaylistViewModel(libraryRepo, ioDispatcher = testDispatcher).also {
             viewModelStore.put("addPlaylist", it)
         }
     }
