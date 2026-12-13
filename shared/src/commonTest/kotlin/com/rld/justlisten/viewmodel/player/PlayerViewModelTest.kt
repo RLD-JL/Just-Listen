@@ -393,24 +393,10 @@ class PlayerViewModelTest {
         val collectJob = launch { viewModel.playerUiState.collect {} }
         testDispatcher.scheduler.advanceUntilIdle()
 
-        // Wait for PlayerViewModel init's Dispatchers.IO load to finish
-        var initRetries = 100
-        while (initRetries > 0) {
-            delay(10)
-            testDispatcher.scheduler.runCurrent()
-            initRetries--
-        }
-
         // 1. Enable autoplay
         viewModel.onAction(PlayerAction.ToggleAutoplay(true))
         testDispatcher.scheduler.advanceUntilIdle()
-
-        var retries = 100
-        while (!viewModel.playerUiState.value.isAutoplayEnabled && retries > 0) {
-            delay(10)
-            testDispatcher.scheduler.runCurrent()
-            retries--
-        }
+        assertTrue(viewModel.playerUiState.value.isAutoplayEnabled)
 
         // 2. Set up recommendations in repository
         val mockData = com.rld.justlisten.datalayer.models.PlayListModel(
@@ -480,24 +466,10 @@ class PlayerViewModelTest {
         val collectJob = launch { viewModel.playerUiState.collect {} }
         testDispatcher.scheduler.advanceUntilIdle()
 
-        // Wait for PlayerViewModel init's Dispatchers.IO load to finish
-        var initRetries = 100
-        while (initRetries > 0) {
-            delay(10)
-            testDispatcher.scheduler.runCurrent()
-            initRetries--
-        }
-
         // 1. Enable autoplay
         viewModel.onAction(PlayerAction.ToggleAutoplay(true))
         testDispatcher.scheduler.advanceUntilIdle()
-
-        var retries = 100
-        while (!viewModel.playerUiState.value.isAutoplayEnabled && retries > 0) {
-            delay(10)
-            testDispatcher.scheduler.runCurrent()
-            retries--
-        }
+        assertTrue(viewModel.playerUiState.value.isAutoplayEnabled)
 
         // 2. Mock 50 trending tracks for pagination
         val mockDataList = (1..50).map { i ->

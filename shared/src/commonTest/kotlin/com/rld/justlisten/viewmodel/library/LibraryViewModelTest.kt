@@ -40,7 +40,7 @@ class LibraryViewModelTest {
     @BeforeTest
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
-        viewModel = LibraryViewModel(fakeLibraryRepo, fakeFavoritesRepo, fakeAuthRepo, fakeSyncRepo)
+        viewModel = LibraryViewModel(fakeLibraryRepo, fakeFavoritesRepo, fakeAuthRepo, fakeSyncRepo, ioDispatcher = testDispatcher)
     }
 
     @AfterTest

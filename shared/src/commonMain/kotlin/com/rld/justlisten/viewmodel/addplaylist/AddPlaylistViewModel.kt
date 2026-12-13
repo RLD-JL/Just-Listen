@@ -10,12 +10,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 
 class AddPlaylistViewModel(
     private val libraryRepository: LibraryRepository,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : BaseScreenViewModel() {
 
     private val _addPlaylistState = MutableStateFlow(AddPlaylistState(isLoading = true))
@@ -27,7 +29,7 @@ class AddPlaylistViewModel(
 
     fun refreshPlaylists() {
         viewModelScope.launch {
-            val playlists = withContext(Dispatchers.IO) {
+            val playlists = withContext(ioDispatcher) {
                 libraryRepository.getAddPlaylist()
             }
             _addPlaylistState.update {
@@ -37,7 +39,7 @@ class AddPlaylistViewModel(
     }
 
     fun onAddPlaylistClicked(name: String, description: String?) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             libraryRepository.savePlaylist(name, description)
             refreshPlaylists()
         }
@@ -61,7 +63,7 @@ class AddPlaylistViewModel(
     }
 
     fun updatePlaylistSongs(title: String, description: String?, songs: List<String>) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             libraryRepository.updatePlaylistSongs(title, description, songs)
         }
     }
