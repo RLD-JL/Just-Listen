@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Reorder
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalClipboard
 import com.rld.justlisten.util.clipEntryOf
@@ -44,7 +45,10 @@ fun AnimatedToolBar(
     scrollState: MutableState<Float>,
     onBackButtonPressed: (Boolean) -> Unit,
     onDeletePlaylistClicked: (String) -> Unit,
-    onEditPlaylistClicked: () -> Unit
+    onEditPlaylistClicked: () -> Unit,
+    canEditTracks: Boolean = false,
+    isEditingTracks: Boolean = false,
+    onToggleEditTracks: () -> Unit = {}
 ) {
     var showMenu by remember { mutableStateOf(false) }
 
@@ -91,7 +95,7 @@ fun AnimatedToolBar(
         val canEditOrDelete = playlistDetailState.playListCreatedBy == "ME" ||
             playlistDetailState.playListCreatedBy == "ME (Audius)"
 
-        if (canSharePlaylist || canEditOrDelete) {
+        if (canSharePlaylist || canEditOrDelete || canEditTracks) {
             Box {
                 IconButton(
                     onClick = { showMenu = true },
@@ -134,6 +138,16 @@ fun AnimatedToolBar(
                                 com.rld.justlisten.ui.utils.showToast("Playlist link copied!")
                             },
                             leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) }
+                        )
+                    }
+                    if (canEditTracks) {
+                        DropdownMenuItem(
+                            text = { Text(if (isEditingTracks) "Done editing tracks" else "Edit tracks") },
+                            onClick = {
+                                showMenu = false
+                                onToggleEditTracks()
+                            },
+                            leadingIcon = { Icon(Icons.Default.Reorder, contentDescription = null) }
                         )
                     }
                     if (canEditOrDelete) {

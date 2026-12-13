@@ -41,6 +41,7 @@ interface LibraryRepository {
     fun getPlayHistoryFlow(): Flow<Unit>
     
     // Add Playlist functions
+    suspend fun saveTrackMetadata(tracks: List<PlayListModel>, playlistName: String) {}
     suspend fun savePlaylist(playlistName: String, playlistDescription: String?, isRemote: Boolean = false, isPrivate: Boolean = false, playlistId: String? = null)
     suspend fun getAddPlaylist(): List<AddPlaylist>
     fun getAddPlaylistFlow(): Flow<List<AddPlaylist>>
@@ -116,6 +117,10 @@ class LibraryRepositoryImpl(
         localDb.getTopArtistFromHistory()
     }
 
+    override suspend fun saveTrackMetadata(tracks: List<PlayListModel>, playlistName: String) = withContext(Dispatchers.IO) {
+        localDb.saveTrackMetadata(tracks, playlistName)
+    }
+
     override suspend fun savePlaylist(playlistName: String, playlistDescription: String?, isRemote: Boolean, isPrivate: Boolean, playlistId: String?) = withContext(Dispatchers.IO) {
         localDb.savePlaylist(playlistName, playlistDescription, isRemote, isPrivate, playlistId)
     }
@@ -143,7 +148,8 @@ class LibraryRepositoryImpl(
             if (authRepository.sessionState.value is SessionState.Authenticated) {
                 val targetId = playlist.playlistId?.takeIf { it.isNotBlank() }
                     ?: "${SyncRepository.LOCAL_PLAYLIST_TARGET_PREFIX}${playlist.playlistName}"
-                syncRepository.enqueuePlaylistUpdateTask(targetId, songList)
+                val remoteSongIds = songList.filterNot { it.startsWith("local://") }
+                syncRepository.enqueuePlaylistUpdateTask(targetId, remoteSongIds)
             }
         }
     }

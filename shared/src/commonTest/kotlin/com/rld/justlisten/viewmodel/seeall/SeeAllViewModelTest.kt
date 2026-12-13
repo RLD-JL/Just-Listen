@@ -59,7 +59,7 @@ class SeeAllViewModelTest {
     @Test
     fun loadFetchesInitialPageAndMarksFavoriteItems() = runTest(testDispatcher) {
         favoritesRepo.favorites.value = listOf(PlayListModel(id = "pl-2"))
-        playlistRepo.responseByLimit[20] = (1..20).map { playlistItem("pl-$it") }
+        playlistRepo.responseByOffset[0] = (1..20).map { playlistItem("pl-$it") }
 
         viewModel.load(
             Route.SeeAll(
@@ -90,36 +90,75 @@ class SeeAllViewModelTest {
             )
         )
         advanceUntilIdle()
-        assertEquals(listOf(20), playlistRepo.requestedLimits)
+        assertEquals(listOf(20 to 0), playlistRepo.requestedPages)
     }
 
     @Test
-    fun paginationDetectsEndWhenShortPageOrUnchangedSizeReturned() = runTest(testDispatcher) {
-        playlistRepo.responseByLimit[20] = (1..20).map { playlistItem("pl-$it") }
-        playlistRepo.responseByLimit[40] = (1..27).map { playlistItem("pl-$it") }
+    fun paginationContinuesAcrossPartialAudiusPagesAndStopsOnEmptyOrDuplicatePage() = runTest(testDispatcher) {
+        // Audius playlist search frequently returns 18-19 valid items per 20-item page
+        playlistRepo.responseByOffset[0] = (1..19).map { playlistItem("pl-$it") }
+        // Page 2 overlaps 1 item ("pl-19") and adds 17 new items
+        playlistRepo.responseByOffset[20] = listOf(playlistItem("pl-19")) +
+            (20..36).map { playlistItem("pl-$it") }
+        // Page 3 returns empty -> truly reached end
+        playlistRepo.responseByOffset[40] = emptyList()
 
-        viewModel.load(Route.SeeAll("Hot Electronic", "HOT", "Electronic", "WEEK"))
+        viewModel.load(Route.SeeAll("Hot Rock", "HOT", "Rock", "WEEK"))
         advanceUntilIdle()
+        assertEquals(19, viewModel.seeAllState.value.items.size)
         assertFalse(viewModel.seeAllState.value.lastItemReached)
 
-        // Short page (27 < 40) marks lastItemReached = true
-        viewModel.fetchItems(offset = 40)
+        viewModel.loadMore()
         advanceUntilIdle()
+        assertEquals(36, viewModel.seeAllState.value.items.size)
+        assertFalse(viewModel.seeAllState.value.lastItemReached)
 
-        assertEquals(27, viewModel.seeAllState.value.items.size)
+        viewModel.loadMore()
+        advanceUntilIdle()
+        assertEquals(36, viewModel.seeAllState.value.items.size)
         assertTrue(viewModel.seeAllState.value.lastItemReached)
+        assertEquals(listOf(20 to 0, 20 to 20, 20 to 40), playlistRepo.requestedPages)
 
-        // Also test unchanged-size detection when backend returns exact same count
-        playlistRepo.responseByLimit[20] = (1..20).map { playlistItem("rem-$it") }
-        playlistRepo.responseByLimit[40] = (1..20).map { playlistItem("rem-$it") }
+        // Further loadMore after lastItemReached is a no-op
+        viewModel.loadMore()
+        advanceUntilIdle()
+        assertEquals(3, playlistRepo.requestedPages.size)
+
+        // Duplicate-only page also terminates cleanly
+        playlistRepo.requestedPages.clear()
+        playlistRepo.responseByOffset.clear()
+        playlistRepo.responseByOffset[0] = (1..18).map { playlistItem("rem-$it") }
+        playlistRepo.responseByOffset[20] = (1..18).map { playlistItem("rem-$it") }
         viewModel.load(Route.SeeAll("Remixes", "REMIX", "Rock", "WEEK"))
         advanceUntilIdle()
         assertFalse(viewModel.seeAllState.value.lastItemReached)
 
-        viewModel.fetchItems(offset = 40)
+        viewModel.loadMore()
         advanceUntilIdle()
-        assertEquals(20, viewModel.seeAllState.value.items.size)
+        assertEquals(18, viewModel.seeAllState.value.items.size)
         assertTrue(viewModel.seeAllState.value.lastItemReached)
+    }
+
+    @Test
+    fun refreshResetsOffsetAndReplacesItems() = runTest(testDispatcher) {
+        playlistRepo.responseByOffset[0] = (1..19).map { playlistItem("old-$it") }
+        playlistRepo.responseByOffset[20] = (20..35).map { playlistItem("old-$it") }
+
+        viewModel.load(Route.SeeAll("Top Playlists", "TOP_PLAYLIST", "", "WEEK"))
+        advanceUntilIdle()
+        viewModel.loadMore()
+        advanceUntilIdle()
+        assertEquals(35, viewModel.seeAllState.value.items.size)
+
+        playlistRepo.responseByOffset[0] = (1..20).map { playlistItem("fresh-$it") }
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        assertFalse(viewModel.seeAllState.value.isRefreshing)
+        assertEquals(20, viewModel.seeAllState.value.items.size)
+        assertEquals("fresh-1", viewModel.seeAllState.value.items.first().id)
+        assertFalse(viewModel.seeAllState.value.lastItemReached)
+        assertEquals(0, playlistRepo.requestedPages.last().second)
     }
 
     @Test
@@ -143,7 +182,7 @@ class SeeAllViewModelTest {
 
     @Test
     fun favoritesFlowUpdatesItemsAndNavigationEventsEmit() = runTest(testDispatcher) {
-        playlistRepo.responseByLimit[20] = listOf(playlistItem("item-1"))
+        playlistRepo.responseByOffset[0] = listOf(playlistItem("item-1"))
         viewModel.load(Route.SeeAll("Top", "TOP_PLAYLIST"))
         advanceUntilIdle()
 
@@ -172,8 +211,8 @@ private class FakeSeeAllPlaylistRepo : PlaylistRepository {
     private val _repostedPlaylistIds = MutableStateFlow<Set<String>>(emptySet())
     override val repostedPlaylistIdsFlow: StateFlow<Set<String>> = _repostedPlaylistIds.asStateFlow()
 
-    val responseByLimit = mutableMapOf<Int, List<PlaylistItem>>()
-    val requestedLimits = mutableListOf<Int>()
+    val responseByOffset = mutableMapOf<Int, List<PlaylistItem>>()
+    val requestedPages = mutableListOf<Pair<Int, Int>>()
     var throwOnGet = false
 
     override suspend fun getPlaylist(
@@ -182,13 +221,14 @@ private class FakeSeeAllPlaylistRepo : PlaylistRepository {
         playlistId: String,
         songsList: List<String>,
         queryPlaylist: String,
+        offset: Int,
     ): List<PlaylistItem> {
-        requestedLimits += index
+        requestedPages += index to offset
         if (throwOnGet) throw RuntimeException("failed to load")
-        return responseByLimit[index].orEmpty()
+        return responseByOffset[offset].orEmpty()
     }
 
-    override suspend fun getTracks(limit: Int, category: String, timeRange: String): List<TrackItem> = emptyList()
+    override suspend fun getTracks(limit: Int, category: String, timeRange: String, offset: Int): List<TrackItem> = emptyList()
     override fun getSongWithId(songId: String): PlayListModel? = null
     override suspend fun fetchTrackDetails(trackId: String): PlayListModel? = null
     override fun isTrackReposted(id: String): Boolean = false

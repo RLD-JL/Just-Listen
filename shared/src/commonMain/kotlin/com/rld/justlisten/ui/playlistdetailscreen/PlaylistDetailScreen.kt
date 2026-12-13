@@ -2,6 +2,9 @@ package com.rld.justlisten.ui.playlistdetailscreen
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,9 +25,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.RemoveCircle
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,19 +45,26 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +72,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.CachePolicy
@@ -100,6 +120,13 @@ fun PlaylistDetailScreen(
         val showDeleteConfirm = remember { mutableStateOf(false) }
         val showEditDetails = remember { mutableStateOf(false) }
         var showRemoveOfflinePlaylistDialog by remember { mutableStateOf(false) }
+        val isUserPlaylist = playlistDetailState.playlistEnum == "CREATED_BY_USER"
+        var isEditingTracks by remember(playlistDetailState.playlistName) { mutableStateOf(false) }
+        LaunchedEffect(playlistDetailState.songPlaylist.isEmpty()) {
+            if (playlistDetailState.songPlaylist.isEmpty()) {
+                isEditingTracks = false
+            }
+        }
 
         val playbackState by musicPlayer.playbackState.collectAsState()
         val currentPlayingSongId = playbackState.currentMedia?.id
@@ -203,6 +230,67 @@ fun PlaylistDetailScreen(
                 .nestedScroll(nestedScrollConnection)
         ) {
             val useTwoPaneLayout = maxWidth >= 600.dp
+
+            val editTracksControls: @Composable () -> Unit = {
+                if (isUserPlaylist && playlistDetailState.songPlaylist.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = if (useTwoPaneLayout) 0.dp else 24.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        if (isEditingTracks) {
+                            Button(
+                                onClick = { isEditingTracks = false },
+                                shape = RoundedCornerShape(24.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Done Editing Tracks",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Drag handle or tap arrows to reorder · Tap − to remove",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        } else {
+                            OutlinedButton(
+                                onClick = { isEditingTracks = true },
+                                shape = RoundedCornerShape(24.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Edit & Reorder Tracks",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             val playlistOfflineAction: @Composable () -> Unit = {
                 if (downloadableTracks.isNotEmpty()) {
@@ -350,6 +438,7 @@ fun PlaylistDetailScreen(
                             }
                         )
                         Spacer(Modifier.height(8.dp))
+                        editTracksControls()
                         playlistOfflineAction()
                     }
 
@@ -362,9 +451,29 @@ fun PlaylistDetailScreen(
                     ) {
                         itemsIndexed(
                             playlistDetailState.songPlaylist,
-                            key = { index, item -> "${item.id}-$index" }
-                        ) { _, playlistItem ->
-                            val isUserPlaylist = playlistDetailState.playlistEnum == "CREATED_BY_USER"
+                            key = { index, item ->
+                                if (isUserPlaylist && isEditingTracks) {
+                                    "${item.id}-occ-${playlistDetailState.songPlaylist.take(index).count { it.id == item.id }}"
+                                } else {
+                                    "${item.id}-$index"
+                                }
+                            }
+                        ) { index, playlistItem ->
+                            if (isUserPlaylist && isEditingTracks) {
+                                EditablePlaylistTrackRow(
+                                    playlistItem = playlistItem,
+                                    index = index,
+                                    totalCount = playlistDetailState.songPlaylist.size,
+                                    onMove = { from, to ->
+                                        onAction(PlaylistDetailAction.ReorderPlaylistSongs(from, to))
+                                    },
+                                    onRemove = {
+                                        onAction(PlaylistDetailAction.DeleteSongFromPlaylist(playlistItem.id))
+                                        showToast("Removed from playlist")
+                                    }
+                                )
+                                return@itemsIndexed
+                            }
                             val isPlaying = playlistItem.id == currentPlayingSongId
                             val trackOfflineStatus = statusByTrackId[playlistItem.id]
                             val isLocalTrack = playlistItem.id.startsWith("local://")
@@ -482,14 +591,35 @@ fun PlaylistDetailScreen(
                         }
                     )
 
+                    editTracksControls()
                     playlistOfflineAction()
                 }
 
                 itemsIndexed(
                     playlistDetailState.songPlaylist,
-                    key = { index, item -> "${item.id}-$index" }
-                ) { _, playlistItem ->
-                    val isUserPlaylist = playlistDetailState.playlistEnum == "CREATED_BY_USER"
+                    key = { index, item ->
+                        if (isUserPlaylist && isEditingTracks) {
+                            "${item.id}-occ-${playlistDetailState.songPlaylist.take(index).count { it.id == item.id }}"
+                        } else {
+                            "${item.id}-$index"
+                        }
+                    }
+                ) { index, playlistItem ->
+                    if (isUserPlaylist && isEditingTracks) {
+                        EditablePlaylistTrackRow(
+                            playlistItem = playlistItem,
+                            index = index,
+                            totalCount = playlistDetailState.songPlaylist.size,
+                            onMove = { from, to ->
+                                onAction(PlaylistDetailAction.ReorderPlaylistSongs(from, to))
+                            },
+                            onRemove = {
+                                onAction(PlaylistDetailAction.DeleteSongFromPlaylist(playlistItem.id))
+                                showToast("Removed from playlist")
+                            }
+                        )
+                        return@itemsIndexed
+                    }
                     val isPlaying = playlistItem.id == currentPlayingSongId
                     val trackOfflineStatus = statusByTrackId[playlistItem.id]
                     val isLocalTrack = playlistItem.id.startsWith("local://")
@@ -588,7 +718,200 @@ fun PlaylistDetailScreen(
                 scrollState = toolbarOffsetHeightPx,
                 onBackButtonPressed = { onAction(PlaylistDetailAction.BackPressed(it)) },
                 onDeletePlaylistClicked = { showDeleteConfirm.value = true },
-                onEditPlaylistClicked = { showEditDetails.value = true }
+                onEditPlaylistClicked = { showEditDetails.value = true },
+                canEditTracks = isUserPlaylist && playlistDetailState.songPlaylist.isNotEmpty(),
+                isEditingTracks = isEditingTracks,
+                onToggleEditTracks = { isEditingTracks = !isEditingTracks }
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditablePlaylistTrackRow(
+    playlistItem: com.rld.justlisten.viewmodel.screens.playlist.PlaylistItem,
+    index: Int,
+    totalCount: Int,
+    onMove: (fromIndex: Int, toIndex: Int) -> Unit,
+    onRemove: () -> Unit
+) {
+    val context = LocalPlatformContext.current
+    val density = LocalDensity.current
+    val rowStepPx = with(density) { 68.dp.toPx() }
+    val currentIndex by rememberUpdatedState(index)
+    val currentTotal by rememberUpdatedState(totalCount)
+    val currentOnMove by rememberUpdatedState(onMove)
+
+    var isDragging by remember(playlistItem.id) { mutableStateOf(false) }
+    var dragOffsetY by remember(playlistItem.id) { mutableFloatStateOf(0f) }
+
+    val artworkUrl = playlistItem.songIconList.songImageURL150px.ifBlank {
+        playlistItem.songIconList.songImageURL480px
+    }
+    val painter = rememberAsyncImagePainter(
+        model = remember(artworkUrl, context) {
+            ImageRequest.Builder(context = context)
+                .data(artworkUrl)
+                .size(120, 120)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .crossfade(false)
+                .build()
+        }
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .zIndex(if (isDragging) 1f else 0f)
+            .graphicsLayer {
+                translationY = dragOffsetY
+                scaleX = if (isDragging) 1.02f else 1f
+                scaleY = if (isDragging) 1.02f else 1f
+                shadowElevation = if (isDragging) 10f else 0f
+            }
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (isDragging) MaterialTheme.colorScheme.surfaceContainerHigh
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+            )
+            .border(
+                width = if (isDragging) 1.25.dp else 0.75.dp,
+                color = if (isDragging) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outline.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(12.dp)
+            )
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(
+            onClick = onRemove,
+            modifier = Modifier.size(36.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.RemoveCircle,
+                contentDescription = "Remove ${playlistItem.title}",
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+
+        Spacer(Modifier.width(4.dp))
+
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(
+                    if (artworkUrl.isBlank()) Color(0xFF00BCD4).copy(alpha = 0.16f)
+                    else MaterialTheme.colorScheme.surfaceVariant
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (artworkUrl.isNotBlank()) {
+                Image(
+                    painter = painter,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.MusicNote,
+                    contentDescription = null,
+                    tint = Color(0xFF00BCD4),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.width(10.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = playlistItem.title.ifBlank { playlistItem.playlistTitle },
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = playlistItem.user.ifBlank { "Local Audio" },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        IconButton(
+            onClick = { if (index > 0) onMove(index, index - 1) },
+            enabled = index > 0,
+            modifier = Modifier.size(32.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.KeyboardArrowUp,
+                contentDescription = "Move up",
+                tint = if (index > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        IconButton(
+            onClick = { if (index < totalCount - 1) onMove(index, index + 1) },
+            enabled = index < totalCount - 1,
+            modifier = Modifier.size(32.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.KeyboardArrowDown,
+                contentDescription = "Move down",
+                tint = if (index < totalCount - 1) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .pointerInput(playlistItem.id) {
+                    detectDragGestures(
+                        onDragStart = {
+                            isDragging = true
+                            dragOffsetY = 0f
+                        },
+                        onDragEnd = {
+                            isDragging = false
+                            dragOffsetY = 0f
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                            dragOffsetY = 0f
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            dragOffsetY += dragAmount.y
+                            while (dragOffsetY >= rowStepPx && currentIndex < currentTotal - 1) {
+                                val from = currentIndex
+                                currentOnMove(from, from + 1)
+                                dragOffsetY -= rowStepPx
+                            }
+                            while (dragOffsetY <= -rowStepPx && currentIndex > 0) {
+                                val from = currentIndex
+                                currentOnMove(from, from - 1)
+                                dragOffsetY += rowStepPx
+                            }
+                        }
+                    )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.DragHandle,
+                contentDescription = "Drag to reorder",
+                tint = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp)
             )
         }
     }

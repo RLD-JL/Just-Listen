@@ -164,7 +164,7 @@ class PlaylistViewModel(
                     TimeRange.WEEK -> TimeRange.WEEK.value.lowercase()
                 }
                 val searchCategory = if (category == TracksCategory.ALL) "All" else if (category == TracksCategory.RAP) "Hip-Hop/Rap" else category.value
-                val tracks = playlistRepository.getTracks(16, searchCategory, time)
+                val tracks = playlistRepository.getTracks(18, searchCategory, time)
                 _playlistState.update { it.copy(tracksList = tracks, tracksLoading = false) }
             } catch (e: CancellationException) {
                 throw e

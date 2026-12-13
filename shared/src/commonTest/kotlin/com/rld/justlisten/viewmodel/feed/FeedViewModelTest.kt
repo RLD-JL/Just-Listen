@@ -198,6 +198,76 @@ class FeedViewModelTest {
     }
 
     @Test
+    fun loadMorePaginatesTrendingDeduplicatesAndStopsAtLastPage() = runTest(testDispatcher) {
+        playlistRepo.trendingPages[0] = (1..20).map { trackItem("trend-$it", "Trending $it") }
+        // Page 2 includes 1 overlapping track ("trend-20") + 19 new tracks = 20 returned
+        playlistRepo.trendingPages[20] = listOf(trackItem("trend-20", "Trending 20")) +
+            (21..39).map { trackItem("trend-$it", "Trending $it") }
+        // Page 3 is final partial page (5 items)
+        playlistRepo.trendingPages[40] = (40..44).map { trackItem("trend-$it", "Trending $it") }
+
+        viewModel.selectTab(FeedTab.TRENDING)
+        advanceUntilIdle()
+
+        assertEquals(20, viewModel.feedState.value.items.size)
+        assertFalse(viewModel.feedState.value.lastItemReached)
+        assertEquals(listOf(0), playlistRepo.tracksRequests.map { it.offset })
+
+        // Suspend page 2 to verify duplicate loadMore calls are ignored while active
+        val page2Gate = CompletableDeferred<Unit>()
+        playlistRepo.tracksGate = page2Gate
+        viewModel.loadMore()
+        testDispatcher.scheduler.runCurrent()
+        viewModel.loadMore()
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(listOf(0, 20), playlistRepo.tracksRequests.map { it.offset })
+
+        page2Gate.complete(Unit)
+        playlistRepo.tracksGate = null
+        advanceUntilIdle()
+
+        // 20 + 19 unique = 39 items, still not at last page since 20 raw items were returned
+        assertEquals(39, viewModel.feedState.value.items.size)
+        assertFalse(viewModel.feedState.value.lastItemReached)
+
+        // Page 3 (offset 40) returns 5 items -> reaches end of chart
+        viewModel.loadMore()
+        advanceUntilIdle()
+
+        assertEquals(44, viewModel.feedState.value.items.size)
+        assertTrue(viewModel.feedState.value.lastItemReached)
+        assertEquals(listOf(0, 20, 40), playlistRepo.tracksRequests.map { it.offset })
+
+        // Further loadMore after lastItemReached is a no-op
+        viewModel.loadMore()
+        advanceUntilIdle()
+        assertEquals(3, playlistRepo.tracksRequests.size)
+    }
+
+    @Test
+    fun trendingRapCategoryMapsToHipHopRapAndFilterChangeResetsOffset() = runTest(testDispatcher) {
+        playlistRepo.trendingPages[0] = (1..20).map { trackItem("all-$it", "All $it") }
+        playlistRepo.trendingPages[20] = (21..40).map { trackItem("all-$it", "All $it") }
+
+        viewModel.selectTab(FeedTab.TRENDING)
+        advanceUntilIdle()
+        viewModel.loadMore()
+        advanceUntilIdle()
+        assertEquals(40, viewModel.feedState.value.items.size)
+
+        playlistRepo.trendingPages.clear()
+        playlistRepo.trendingPages[0] = listOf(trackItem("rap-1", "Rap Track"))
+        viewModel.setTrendingCategory(TracksCategory.RAP)
+        advanceUntilIdle()
+
+        val lastRequest = playlistRepo.tracksRequests.last()
+        assertEquals("Hip-Hop/Rap", lastRequest.category)
+        assertEquals(0, lastRequest.offset)
+        assertEquals(listOf("rap-1"), viewModel.feedState.value.items.map { it.id })
+        assertTrue(viewModel.feedState.value.lastItemReached)
+    }
+
+    @Test
     fun favoriteToggleUpdatesOptimisticallyAndPersists() = runTest(testDispatcher) {
         feedRepo.pages[0] = listOf(playlistItem("fav-1", "Starlight", favoriteCount = 4, isFavorite = false))
         authenticate()
@@ -343,6 +413,13 @@ private class FakeFeedRepo : FeedRepository {
     }
 }
 
+private data class TrendingRequest(
+    val limit: Int,
+    val category: String,
+    val timeRange: String,
+    val offset: Int,
+)
+
 private class FakeFeedPlaylistRepo : PlaylistRepository {
     private val _repostedTrackIds = MutableStateFlow<Set<String>>(emptySet())
     override val repostedTrackIdsFlow: StateFlow<Set<String>> = _repostedTrackIds.asStateFlow()
@@ -350,6 +427,9 @@ private class FakeFeedPlaylistRepo : PlaylistRepository {
     override val repostedPlaylistIdsFlow: StateFlow<Set<String>> = _repostedPlaylistIds.asStateFlow()
 
     var trendingTracks: List<TrackItem> = emptyList()
+    val trendingPages = mutableMapOf<Int, List<TrackItem>>()
+    val tracksRequests = mutableListOf<TrendingRequest>()
+    var tracksGate: CompletableDeferred<Unit>? = null
     var lastTracksRequest: Triple<Int, String, String>? = null
     var repostShouldSucceed = true
     val repostTrackCalls = mutableListOf<String>()
@@ -360,11 +440,20 @@ private class FakeFeedPlaylistRepo : PlaylistRepository {
         playlistId: String,
         songsList: List<String>,
         queryPlaylist: String,
+        offset: Int,
     ): List<PlaylistItem> = emptyList()
 
-    override suspend fun getTracks(limit: Int, category: String, timeRange: String): List<TrackItem> {
+    override suspend fun getTracks(limit: Int, category: String, timeRange: String, offset: Int): List<TrackItem> {
         lastTracksRequest = Triple(limit, category, timeRange)
-        return trendingTracks
+        tracksRequests += TrendingRequest(limit, category, timeRange, offset)
+        tracksGate?.await()
+        return if (trendingPages.isNotEmpty()) {
+            trendingPages[offset].orEmpty()
+        } else if (offset == 0) {
+            trendingTracks
+        } else {
+            emptyList()
+        }
     }
 
     override fun getSongWithId(songId: String): PlayListModel? = null

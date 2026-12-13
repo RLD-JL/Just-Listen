@@ -40,6 +40,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,6 +73,7 @@ import com.rld.justlisten.viewmodel.feed.FeedFormat
 import com.rld.justlisten.viewmodel.screens.playlist.getTrackCategory
 import com.rld.justlisten.viewmodel.screens.playlist.getTimeRange
 import com.rld.justlisten.viewmodel.screens.playlist.TimeRange
+import com.rld.justlisten.viewmodel.screens.playlist.TracksCategory
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -203,34 +206,19 @@ fun FeedScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 8.dp)
+                        .padding(top = 8.dp, bottom = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Row 1: Genres List
-                    val genres = getTrackCategory()
-                    androidx.compose.foundation.lazy.LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(genres, key = { it.name }) { genre ->
-                            val isSelected = feedState.trendingCategory == genre
-                            FilterPill(
-                                text = genre.value,
-                                isSelected = isSelected,
-                                onClick = { onAction(FeedAction.SetTrendingCategory(genre)) }
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // Row 2: Time Frame
+                    // Compact segmented Time Frame control
                     val timeRanges = getTimeRange()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = 16.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         timeRanges.forEach { range ->
                             val isSelected = feedState.trendingTimeRange == range
@@ -239,10 +227,47 @@ fun FeedScreen(
                                 TimeRange.MONTH -> "This Month"
                                 TimeRange.ALLTIME -> "All Time"
                             }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(
+                                        if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
+                                    )
+                                    .clickable { onAction(FeedAction.SetTrendingTimeRange(range)) }
+                                    .padding(vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = typography.labelMedium.copy(
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 12.sp
+                                    ),
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    // Slim Genres strip
+                    val genres = getTrackCategory()
+                    androidx.compose.foundation.lazy.LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(genres, key = { it.name }) { genre ->
+                            val isSelected = feedState.trendingCategory == genre
                             FilterPill(
-                                text = label,
+                                text = genre.value,
                                 isSelected = isSelected,
-                                onClick = { onAction(FeedAction.SetTrendingTimeRange(range)) }
+                                onClick = { onAction(FeedAction.SetTrendingCategory(genre)) }
                             )
                         }
                     }
@@ -272,12 +297,27 @@ fun FeedScreen(
                             EmptyFeedScreen()
                         } else {
                             val listState = rememberLazyListState()
-                            LaunchedEffect(listState, feedState.isLoading, feedState.lastItemReached) {
+                            LaunchedEffect(
+                                feedState.selectedTab,
+                                feedState.trendingCategory,
+                                feedState.trendingTimeRange,
+                                feedState.personalFilter,
+                                feedState.personalFormat
+                            ) {
+                                listState.scrollToItem(0)
+                            }
+                            LaunchedEffect(
+                                listState,
+                                feedState.isLoading,
+                                feedState.lastItemReached,
+                                feedState.items.size,
+                                feedState.selectedTab
+                            ) {
                                 snapshotFlow {
                                     val totalItemsCount = listState.layoutInfo.totalItemsCount
                                     val lastVisibleItemIndex = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                                    totalItemsCount > 0 && lastVisibleItemIndex >= totalItemsCount - 2
-                                }.collect { shouldLoad ->
+                                    totalItemsCount > 0 && lastVisibleItemIndex >= totalItemsCount - 4
+                                }.distinctUntilChanged().collect { shouldLoad ->
                                     if (shouldLoad && !feedState.lastItemReached && !feedState.isLoading) {
                                         onAction(FeedAction.LoadMore)
                                     }
@@ -288,29 +328,81 @@ fun FeedScreen(
                                 state = listState,
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(
-                                    top = 8.dp,
+                                    top = if (feedState.selectedTab == FeedTab.TRENDING) 4.dp else 8.dp,
                                     bottom = bottomContentPadding
                                 )
                             ) {
-                                itemsIndexed(feedState.items, key = { _, item -> item.id }) { index, item ->
-                                    val isPlayingThisSong = isPlaying && item.id == currentPlayingSongId
-                                    FeedTimelineRow(
-                                        playlistItem = item,
-                                        onAction = onAction,
-                                        isLast = index == feedState.items.size - 1,
-                                        feedState = feedState,
-                                        isPlaying = isPlayingThisSong
-                                    )
+                                if (feedState.selectedTab == FeedTab.TRENDING) {
+                                    item(key = "trending_chart_header") {
+                                        TrendingChartHeader(
+                                            category = feedState.trendingCategory,
+                                            timeRange = feedState.trendingTimeRange,
+                                            onPlayAll = {
+                                                feedState.items.firstOrNull()?.let { firstTrack ->
+                                                    onAction(FeedAction.SongPressed(firstTrack.id))
+                                                }
+                                            }
+                                        )
+                                    }
+                                    itemsIndexed(feedState.items, key = { _, item -> item.id }) { index, item ->
+                                        val isPlayingThisSong = isPlaying && item.id == currentPlayingSongId
+                                        TrendingChartRow(
+                                            rank = index + 1,
+                                            playlistItem = item,
+                                            onAction = onAction,
+                                            isPlaying = isPlayingThisSong
+                                        )
+                                        if (index < feedState.items.lastIndex) {
+                                            HorizontalDivider(
+                                                modifier = Modifier.padding(start = 104.dp, end = 16.dp),
+                                                thickness = 0.5.dp,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    itemsIndexed(feedState.items, key = { _, item -> item.id }) { index, item ->
+                                        val isPlayingThisSong = isPlaying && item.id == currentPlayingSongId
+                                        FeedTimelineRow(
+                                            playlistItem = item,
+                                            onAction = onAction,
+                                            isLast = index == feedState.items.size - 1,
+                                            feedState = feedState,
+                                            isPlaying = isPlayingThisSong
+                                        )
+                                    }
                                 }
                                 if (feedState.isLoading && feedState.items.isNotEmpty()) {
-                                    item {
+                                    item(key = "feed_loading_more") {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(72.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            MusicLoadingSpinner(size = 26.dp, color = MaterialTheme.colorScheme.primary)
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                text = "Loading more...",
+                                                style = typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                } else if (feedState.selectedTab == FeedTab.TRENDING && feedState.lastItemReached && feedState.items.isNotEmpty()) {
+                                    item(key = "trending_chart_end") {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(80.dp),
+                                                .padding(vertical = 20.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            MusicLoadingSpinner(size = 32.dp, color = MaterialTheme.colorScheme.primary)
+                                            Text(
+                                                text = "End of chart · ${feedState.items.size} tracks",
+                                                style = typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                            )
                                         }
                                     }
                                 }
@@ -753,37 +845,344 @@ private fun formatDate(dateStr: String?): String {
 }
 
 @Composable
+private fun TrendingChartHeader(
+    category: TracksCategory,
+    timeRange: TimeRange,
+    onPlayAll: () -> Unit
+) {
+    val chartTitle = if (category == TracksCategory.ALL) "Top Tracks" else "Top ${category.value}"
+    val timeLabel = when (timeRange) {
+        TimeRange.WEEK -> "This Week"
+        TimeRange.MONTH -> "This Month"
+        TimeRange.ALLTIME -> "All Time"
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = chartTitle,
+                style = typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = timeLabel,
+                style = typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Surface(
+            onClick = onPlayAll,
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = "Play All",
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "Play All",
+                    style = typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrendingChartRow(
+    rank: Int,
+    playlistItem: PlaylistItem,
+    onAction: (FeedAction) -> Unit,
+    isPlaying: Boolean = false
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val context = LocalPlatformContext.current
+    val imagePainter = rememberAsyncImagePainter(
+        model = remember(playlistItem.songIconList.songImageURL480px, context) {
+            ImageRequest.Builder(context)
+                .data(playlistItem.songIconList.songImageURL480px)
+                .size(180, 180)
+                .build()
+        }
+    )
+    val imageState by imagePainter.state.collectAsState()
+
+    val rowBackground = if (isPlaying) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+    } else {
+        Color.Transparent
+    }
+
+    val artistId = playlistItem._data.user.id
+    val durationText = remember(playlistItem.duration) { formatTrackDuration(playlistItem.duration) }
+    val metaLine = remember(playlistItem.playCount, durationText) {
+        val plays = "${formatCount(playlistItem.playCount)} ${if (playlistItem.playCount == 1) "play" else "plays"}"
+        if (durationText.isNotEmpty()) "$plays · $durationText" else plays
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(rowBackground)
+            .clickable { onAction(FeedAction.SongPressed(playlistItem.id)) }
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Rank indicator
+        Box(
+            modifier = Modifier.width(34.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (rank in 1..3) {
+                val (badgeTextColor, badgeBgColor) = when (rank) {
+                    1 -> if (isDark) Color(0xFFFFD54F) to Color(0xFFFFD54F).copy(alpha = 0.16f)
+                         else Color(0xFF8A5A00) to Color(0xFFFFC107).copy(alpha = 0.22f)
+                    2 -> if (isDark) Color(0xFFE2E8F0) to Color(0xFFCBD5E1).copy(alpha = 0.16f)
+                         else Color(0xFF334155) to Color(0xFF94A3B8).copy(alpha = 0.24f)
+                    else -> if (isDark) Color(0xFFFDBA74) to Color(0xFFFB923C).copy(alpha = 0.16f)
+                         else Color(0xFF9A3412) to Color(0xFFEA580C).copy(alpha = 0.18f)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(badgeBgColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "$rank",
+                        style = typography.labelMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = badgeTextColor
+                    )
+                }
+            } else {
+                Text(
+                    text = "$rank",
+                    style = typography.bodySmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(6.dp))
+
+        // Crisp Artwork
+        Box(
+            modifier = Modifier
+                .size(52.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            Image(
+                painter = imagePainter,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (imageState is AsyncImagePainter.State.Loading) {
+                AnimatedShimmer(52.dp, 52.dp)
+            }
+            if (isPlaying) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.5f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    NowPlayingIndicator(
+                        size = 18.dp,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.width(12.dp))
+
+        // Track Title + Artist + Compact Metadata
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = playlistItem.title.ifBlank { playlistItem.playlistTitle },
+                style = typography.bodyMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp
+                ),
+                color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(2.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = if (artistId.isNotBlank()) {
+                    Modifier.clickable { onAction(FeedAction.ArtistClicked(artistId, playlistItem.user)) }
+                } else {
+                    Modifier
+                }
+            ) {
+                Text(
+                    text = playlistItem.user,
+                    style = typography.bodySmall.copy(fontSize = 12.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (playlistItem.isVerified) {
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Icon(
+                        imageVector = Icons.Default.Verified,
+                        contentDescription = "Verified",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(2.dp))
+
+            Text(
+                text = metaLine,
+                style = typography.labelSmall.copy(fontSize = 11.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Spacer(modifier = Modifier.width(4.dp))
+
+        // Compact inline Favorite button
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .clickable {
+                    onAction(
+                        FeedAction.FavoritePressed(
+                            playlistItem.id,
+                            playlistItem.title,
+                            playlistItem._data.user,
+                            playlistItem.songIconList,
+                            !playlistItem.isFavorite
+                        )
+                    )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (playlistItem.isFavorite) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
+                contentDescription = if (playlistItem.isFavorite) "Remove from favorites" else "Add to favorites",
+                tint = if (playlistItem.isFavorite) Color(0xFFE53935) else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+
+        // Compact inline Repost button
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .clickable {
+                    onAction(
+                        FeedAction.RepostPressed(
+                            playlistItem.id,
+                            !playlistItem.isReposted,
+                            playlistItem._data.isPlaylist
+                        )
+                    )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painter = painterResource(Res.drawable.ic_repost),
+                contentDescription = if (playlistItem.isReposted) "Undo repost" else "Repost",
+                tint = if (playlistItem.isReposted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+private fun formatTrackDuration(durationSeconds: Int): String {
+    if (durationSeconds <= 0) return ""
+    val minutes = durationSeconds / 60
+    val seconds = durationSeconds % 60
+    val secStr = if (seconds < 10) "0$seconds" else "$seconds"
+    return "$minutes:$secStr"
+}
+
+@Composable
 fun FilterPill(
     text: String,
     isSelected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accentColor = MaterialTheme.colorScheme.primary
-    val textColor = if (isSelected) accentColor else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-    val backgroundColor = if (isSelected) accentColor.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)
-    val borderColor = if (isSelected) accentColor else Color.Transparent
+    val backgroundColor = if (isSelected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    }
+    val textColor = if (isSelected) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val borderColor = if (isSelected) {
+        Color.Transparent
+    } else {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)
+    }
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(backgroundColor)
             .border(
                 width = 1.dp,
                 color = borderColor,
-                shape = RoundedCornerShape(18.dp)
+                shape = RoundedCornerShape(16.dp)
             )
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
             style = typography.bodyMedium.copy(
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                fontSize = 13.sp
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 12.sp
             ),
-            color = textColor
+            color = textColor,
+            maxLines = 1
         )
     }
 }

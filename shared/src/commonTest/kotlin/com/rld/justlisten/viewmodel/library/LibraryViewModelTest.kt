@@ -99,6 +99,42 @@ class LibraryViewModelTest {
         collectJob.cancel()
     }
 
+    @Test
+    fun testAddLocalTracksToNewAndExistingPlaylistDeduplicatesAndSavesMetadata() = runTest(testDispatcher) {
+        val collectJob = launch { viewModel.libraryState.collect {} }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val local1 = com.rld.justlisten.viewmodel.screens.playlist.PlaylistItem(
+            _data = PlayListModel(id = "local://song1.mp3", title = "Song 1", user = UserModel(username = "Local"))
+        )
+        val local2 = com.rld.justlisten.viewmodel.screens.playlist.PlaylistItem(
+            _data = PlayListModel(id = "local://song2.mp3", title = "Song 2", user = UserModel(username = "Local"))
+        )
+        val local3 = com.rld.justlisten.viewmodel.screens.playlist.PlaylistItem(
+            _data = PlayListModel(id = "local://song3.mp3", title = "Song 3", user = UserModel(username = "Local"))
+        )
+
+        // Create a new playlist from multiple selected local tracks
+        viewModel.addTracksToPlaylist("Roadtrip Local", listOf(local1, local2), createNewPlaylist = true)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val created = fakeLibraryRepo.getAddPlaylist().first { it.playlistName == "Roadtrip Local" }
+        assertEquals(listOf("local://song1.mp3", "local://song2.mp3"), created.songsList)
+        assertEquals(listOf("local://song1.mp3", "local://song2.mp3"), fakeLibraryRepo.savedMetadataTrackIds)
+
+        // Add overlapping + new local track to existing playlist
+        viewModel.addTracksToPlaylist("Roadtrip Local", listOf(local2, local3), createNewPlaylist = false)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val updated = fakeLibraryRepo.getAddPlaylist().first { it.playlistName == "Roadtrip Local" }
+        assertEquals(
+            listOf("local://song1.mp3", "local://song2.mp3", "local://song3.mp3"),
+            updated.songsList
+        )
+
+        collectJob.cancel()
+    }
+
     // ── FAKES IMPLEMENTATION ───────────────────────────────────────────
 
     class FakeFavoritesRepository : FavoritesRepository {
@@ -144,6 +180,11 @@ class LibraryViewModelTest {
         private val playlists = mutableListOf<AddPlaylist>()
         private val playlistsFlow = MutableStateFlow<List<AddPlaylist>>(emptyList())
         val savePlaylistCalledWith = mutableListOf<String>()
+        val savedMetadataTrackIds = mutableListOf<String>()
+
+        override suspend fun saveTrackMetadata(tracks: List<PlayListModel>, playlistName: String) {
+            savedMetadataTrackIds += tracks.map { it.id }
+        }
 
         private fun updateFlow() {
             playlistsFlow.value = playlists.toList()
@@ -163,8 +204,11 @@ class LibraryViewModelTest {
 
         override suspend fun updatePlaylistSongs(playlistName: String, playlistDescription: String?, songList: List<String>, isRemote: Boolean, isPrivate: Boolean, playlistId: String?) {
             val index = playlists.indexOfFirst { it.playlistName == playlistName }
+            val updated = AddPlaylist(playlistName, playlistDescription ?: "", songsList = songList, isRemote = isRemote, isPrivate = isPrivate, playlistId = playlistId)
             if (index >= 0) {
-                playlists[index] = AddPlaylist(playlistName, playlistDescription ?: "", songsList = songList, isRemote = isRemote, isPrivate = isPrivate, playlistId = playlistId)
+                playlists[index] = updated
+            } else {
+                playlists.add(updated)
             }
             updateFlow()
         }

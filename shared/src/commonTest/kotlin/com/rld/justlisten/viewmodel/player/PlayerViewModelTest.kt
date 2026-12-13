@@ -963,10 +963,11 @@ class FakePlaylistRepository : PlaylistRepository {
         playListEnum: PlayListEnum,
         playlistId: String,
         songsList: List<String>,
-        queryPlaylist: String
+        queryPlaylist: String,
+        offset: Int
     ): List<PlaylistItem> = emptyList()
 
-    override suspend fun getTracks(limit: Int, category: String, timeRange: String): List<TrackItem> {
+    override suspend fun getTracks(limit: Int, category: String, timeRange: String, offset: Int): List<TrackItem> {
         trackRequests++
         try {
             tracksGate?.await()

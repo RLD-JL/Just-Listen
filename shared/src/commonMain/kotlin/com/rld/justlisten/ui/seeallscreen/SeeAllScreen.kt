@@ -2,48 +2,58 @@ package com.rld.justlisten.ui.seeallscreen
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
-import com.rld.justlisten.ui.actions.SeeAllAction
-import com.rld.justlisten.ui.components.AnimatedShimmer
-import com.rld.justlisten.ui.components.NowPlayingIndicator
-import com.rld.justlisten.ui.components.MusicLoadingScreen
-import com.rld.justlisten.ui.LocalMusicPlayer
 import com.rld.justlisten.media.PlaybackStatus
-import com.rld.justlisten.ui.theme.typography
-import com.rld.justlisten.viewmodel.interfaces.Item
-import com.rld.justlisten.viewmodel.screens.playlist.TimeRange
-import com.rld.justlisten.viewmodel.screens.playlist.TracksCategory
-import com.rld.justlisten.viewmodel.screens.playlist.getTrackCategory
-import com.rld.justlisten.viewmodel.seeall.SeeAllState
-import androidx.compose.ui.text.TextStyle
 import com.rld.justlisten.navigation.LocalNativeBottomOverlayPadding
 import com.rld.justlisten.navigation.LocalUseNativeNavigation
-
+import com.rld.justlisten.ui.LocalMusicPlayer
+import com.rld.justlisten.ui.actions.SeeAllAction
+import com.rld.justlisten.ui.components.AnimatedShimmer
+import com.rld.justlisten.ui.components.MusicLoadingScreen
+import com.rld.justlisten.ui.components.MusicLoadingSpinner
+import com.rld.justlisten.ui.components.NowPlayingIndicator
+import com.rld.justlisten.ui.theme.typography
+import com.rld.justlisten.viewmodel.interfaces.Item
+import com.rld.justlisten.viewmodel.screens.playlist.PlayListEnum
+import com.rld.justlisten.viewmodel.screens.playlist.PlaylistItem
+import com.rld.justlisten.viewmodel.screens.search.TrackItem
+import com.rld.justlisten.viewmodel.seeall.SeeAllState
+import justlisten.shared.generated.resources.Res
+import justlisten.shared.generated.resources.ic_repost
+import kotlinx.coroutines.flow.distinctUntilChanged
+import org.jetbrains.compose.resources.painterResource
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -53,6 +63,12 @@ fun SeeAllScreen(
 ) {
     val useNativeNavigation = LocalUseNativeNavigation.current
     val bottomContentPadding = LocalNativeBottomOverlayPadding.current
+    val musicPlayer = LocalMusicPlayer.current
+    val playbackState by musicPlayer.playbackState.collectAsState()
+    val currentPlayingSongId = playbackState.currentMedia?.id
+    val currentlyPlayingPlaylistId = musicPlayer.currentlyPlayingPlaylistId
+    val isPlaying = playbackState.status == PlaybackStatus.PLAYING
+
     Scaffold(
         contentWindowInsets = if (useNativeNavigation) {
             WindowInsets(0, 0, 0, 0)
@@ -63,12 +79,14 @@ fun SeeAllScreen(
         topBar = {
             if (!useNativeNavigation) {
                 TopAppBar(
-                    windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
+                    windowInsets = WindowInsets(0, 0, 0, 0),
                     title = {
                         Text(
                             text = seeAllState.title,
-                            style = typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
+                            style = typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     navigationIcon = {
@@ -87,54 +105,123 @@ fun SeeAllScreen(
             }
         }
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(MaterialTheme.colorScheme.background)
+                .background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.Center
         ) {
-
-            // 2. Vertical list of playlists/items
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
+            PullToRefreshBox(
+                isRefreshing = seeAllState.isRefreshing,
+                onRefresh = { onAction(SeeAllAction.Refresh) },
+                modifier = Modifier.fillMaxSize()
             ) {
                 if (seeAllState.isLoading && seeAllState.items.isEmpty()) {
-                    MusicLoadingScreen(showText = true)
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        MusicLoadingScreen(showText = true)
+                    }
                 } else if (seeAllState.items.isEmpty()) {
-                    Text(
-                        text = "No items found",
-                        style = typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "No playlists found",
+                            style = typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 } else {
-                    val listState = rememberLazyListState()
-                    LaunchedEffect(listState, seeAllState.lastItemReached, seeAllState.isLoading) {
+                    val gridState = rememberLazyGridState()
+                    LaunchedEffect(
+                        gridState,
+                        seeAllState.lastItemReached,
+                        seeAllState.isLoading,
+                        seeAllState.isRefreshing,
+                        seeAllState.items.size
+                    ) {
                         snapshotFlow {
-                            val totalItemsCount = listState.layoutInfo.totalItemsCount
-                            val lastVisibleItemIndex = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                            totalItemsCount > 0 && lastVisibleItemIndex >= totalItemsCount - 2
-                        }.collect { shouldLoad ->
-                            if (shouldLoad && !seeAllState.lastItemReached && !seeAllState.isLoading) {
-                                onAction(SeeAllAction.LoadMore(seeAllState.items.size + 20))
+                            val totalItemsCount = gridState.layoutInfo.totalItemsCount
+                            val lastVisibleItemIndex = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                            totalItemsCount > 0 && lastVisibleItemIndex >= totalItemsCount - 4
+                        }.distinctUntilChanged().collect { shouldLoad ->
+                            if (shouldLoad && !seeAllState.lastItemReached && !seeAllState.isLoading && !seeAllState.isRefreshing) {
+                                onAction(SeeAllAction.LoadMore(seeAllState.items.size))
                             }
                         }
                     }
 
-                    LazyColumn(
-                        state = listState,
+                    val subtitle = remember(seeAllState.playlistEnum, seeAllState.queryPlaylist) {
+                        when (seeAllState.playlistEnum) {
+                            PlayListEnum.TOP_PLAYLIST.name -> "Popular playlists across Audius"
+                            PlayListEnum.REMIX.name -> "Curated ${seeAllState.queryPlaylist} collections"
+                            PlayListEnum.HOT.name -> "Fresh ${seeAllState.queryPlaylist} playlists"
+                            else -> "Explore playlists"
+                        }
+                    }
+
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 156.dp),
+                        state = gridState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = 16.dp,
-                            top = 8.dp,
                             end = 16.dp,
-                            bottom = maxOf(8.dp, bottomContentPadding)
+                            top = 8.dp,
+                            bottom = maxOf(28.dp, bottomContentPadding)
                         ),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        items(seeAllState.items) { item ->
-                            SeeAllListItem(
+                        // Collection summary bar
+                        item(key = "see_all_header", span = { GridItemSpan(maxLineSpan) }) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = subtitle,
+                                    style = typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                val countLabel = if (seeAllState.lastItemReached) {
+                                    "${seeAllState.items.size} playlists"
+                                } else {
+                                    "${seeAllState.items.size}+ playlists"
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = countLabel,
+                                        style = typography.labelSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        items(
+                            items = seeAllState.items,
+                            key = { item -> item.id }
+                        ) { item ->
+                            val isPlayingThisItem = isPlaying &&
+                                (currentPlayingSongId == item.id || currentlyPlayingPlaylistId == item.id)
+
+                            SeeAllGridCard(
                                 item = item,
+                                isPlaying = isPlayingThisItem,
                                 onClick = {
                                     onAction(
                                         SeeAllAction.PlaylistClicked(
@@ -150,31 +237,256 @@ fun SeeAllScreen(
                                 }
                             )
                         }
-                        
-                        if (seeAllState.isLoading) {
-                            item {
-                                Card(
+
+                        if (seeAllState.isLoading && seeAllState.items.isNotEmpty()) {
+                            item(key = "see_all_loading_more", span = { GridItemSpan(maxLineSpan) }) {
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp)),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                                    )
+                                        .height(68.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(88.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        MusicLoadingScreen(
-                                            size = 64.dp,
-                                            showText = false
-                                        )
-                                    }
+                                    MusicLoadingSpinner(size = 24.dp, color = MaterialTheme.colorScheme.primary)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = "Loading more playlists...",
+                                        style = typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        } else if (seeAllState.lastItemReached && seeAllState.items.isNotEmpty()) {
+                            item(key = "see_all_end", span = { GridItemSpan(maxLineSpan) }) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 16.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "End of results · ${seeAllState.items.size} playlists",
+                                        style = typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                    )
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeeAllGridCard(
+    item: Item,
+    isPlaying: Boolean,
+    onClick: () -> Unit,
+    onArtistClicked: (String, String) -> Unit
+) {
+    val context = LocalPlatformContext.current
+    val painter = rememberAsyncImagePainter(
+        model = remember(item.songIconList.songImageURL480px, context) {
+            ImageRequest.Builder(context)
+                .data(item.songIconList.songImageURL480px)
+                .size(360, 360)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .build()
+        }
+    )
+    val state by painter.state.collectAsState()
+
+    val badgeText = remember(item.playCount, item.favoriteCount) {
+        when {
+            item.playCount > 0 -> formatCount(item.playCount)
+            item.favoriteCount > 0 -> formatCount(item.favoriteCount)
+            else -> ""
+        }
+    }
+
+    val artistId = when (item) {
+        is PlaylistItem -> item._data.user.id
+        is TrackItem -> item._data.user.id
+        else -> ""
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        // 1:1 Square Artwork Card matching Playlists Home tab
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(
+                    width = if (isPlaying) 1.5.dp else 0.75.dp,
+                    color = if (isPlaying) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.14f)
+                    },
+                    shape = RoundedCornerShape(14.dp)
+                )
+        ) {
+            Image(
+                painter = painter,
+                contentDescription = item.playlistTitle.ifBlank { item.title },
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (state is AsyncImagePainter.State.Loading) {
+                AnimatedShimmer(180.dp, 180.dp)
+            }
+
+            if (badgeText.isNotEmpty() || isPlaying) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.58f))
+                            )
+                        )
+                )
+            }
+
+            if (badgeText.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (item.playCount > 0) Icons.Default.PlayArrow else Icons.Default.Favorite,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = badgeText,
+                        style = typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            if (isPlaying) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    NowPlayingIndicator(
+                        size = 16.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Playlist Title
+        Text(
+            text = item.playlistTitle.ifBlank { item.title },
+            style = typography.bodyMedium.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.5.sp
+            ),
+            color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        // Creator + Verified
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .then(
+                    if (artistId.isNotBlank()) {
+                        Modifier.clickable { onArtistClicked(artistId, item.user) }
+                    } else Modifier
+                )
+        ) {
+            Text(
+                text = item.user,
+                style = typography.bodySmall.copy(fontSize = 12.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (item.isVerified) {
+                Spacer(modifier = Modifier.width(3.dp))
+                Icon(
+                    imageVector = Icons.Default.Verified,
+                    contentDescription = "Verified",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+        }
+
+        // Compact social stats line (reposts + favorites)
+        if (item.repostCount > 0 || item.favoriteCount > 0) {
+            Spacer(modifier = Modifier.height(3.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (item.repostCount > 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            painter = painterResource(Res.drawable.ic_repost),
+                            contentDescription = "Reposts",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = formatCount(item.repostCount),
+                            style = typography.labelSmall.copy(fontSize = 11.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                        )
+                    }
+                }
+                if (item.favoriteCount > 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Favorite,
+                            contentDescription = "Favorites",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = formatCount(item.favoriteCount),
+                            style = typography.labelSmall.copy(fontSize = 11.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                        )
                     }
                 }
             }
@@ -191,37 +503,60 @@ fun SeeAllListItem(
     val musicPlayer = LocalMusicPlayer.current
     val playbackState by musicPlayer.playbackState.collectAsState()
     val isPlayingThisItem = playbackState.status == PlaybackStatus.PLAYING &&
-            (playbackState.currentMedia?.id == item.id || musicPlayer.currentlyPlayingPlaylistId == item.id)
+        (playbackState.currentMedia?.id == item.id || musicPlayer.currentlyPlayingPlaylistId == item.id)
 
     val context = LocalPlatformContext.current
     val painter = rememberAsyncImagePainter(
         model = remember(item.songIconList.songImageURL480px, context) {
             ImageRequest.Builder(context)
                 .data(item.songIconList.songImageURL480px)
+                .size(200, 200)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
                 .build()
         }
     )
     val state by painter.state.collectAsState()
 
+    val artistId = when (item) {
+        is PlaylistItem -> item._data.user.id
+        is TrackItem -> item._data.user.id
+        else -> ""
+    }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .border(
+                width = 0.75.dp,
+                color = if (isPlayingThisItem) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.12f)
+                },
+                shape = RoundedCornerShape(14.dp)
+            )
             .clickable(onClick = onClick),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+            containerColor = if (isPlayingThisItem) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+            }
         )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .size(60.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 Image(
                     painter = painter,
@@ -230,7 +565,7 @@ fun SeeAllListItem(
                     modifier = Modifier.fillMaxSize()
                 )
                 if (state is AsyncImagePainter.State.Loading) {
-                    AnimatedShimmer(64.dp, 64.dp)
+                    AnimatedShimmer(60.dp, 60.dp)
                 }
                 if (isPlayingThisItem) {
                     Box(
@@ -239,51 +574,38 @@ fun SeeAllListItem(
                             .background(Color.Black.copy(alpha = 0.5f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        NowPlayingIndicator(
-                            size = 20.dp,
-                            color = Color.White
-                        )
+                        NowPlayingIndicator(size = 18.dp, color = Color.White)
                     }
                 }
             }
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(12.dp))
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.Center
             ) {
                 Text(
                     text = item.playlistTitle.ifBlank { item.title },
-                    style = typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
+                    style = typography.bodyMedium.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp),
+                    color = if (isPlayingThisItem) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(2.dp))
-                val artistId = when (item) {
-                    is com.rld.justlisten.viewmodel.screens.playlist.PlaylistItem -> item._data.user.id
-                    is com.rld.justlisten.viewmodel.screens.search.TrackItem -> item._data.user.id
-                    else -> ""
-                }
-                val artistClickAction = if (artistId.isNotBlank()) {
-                    { onArtistClicked(artistId, item.user) }
-                } else null
-
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.then(
-                        if (artistClickAction != null) {
-                            Modifier.clickable(onClick = artistClickAction)
-                        } else {
-                            Modifier
-                        }
+                        if (artistId.isNotBlank()) {
+                            Modifier.clickable { onArtistClicked(artistId, item.user) }
+                        } else Modifier
                     )
                 ) {
                     Text(
                         text = item.user,
-                        style = typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        style = typography.bodySmall.copy(fontSize = 12.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     if (item.isVerified) {
                         Spacer(modifier = Modifier.width(3.dp))
@@ -291,28 +613,26 @@ fun SeeAllListItem(
                             imageVector = Icons.Default.Verified,
                             contentDescription = "Verified",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(13.dp)
+                            modifier = Modifier.size(12.dp)
                         )
                     }
                 }
                 Spacer(modifier = Modifier.height(4.dp))
-                
-                // Repost and Favorite counters with Dynamic themed icons (No heart button on the right)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Default.Refresh,
+                            painter = painterResource(Res.drawable.ic_repost),
                             contentDescription = "Reposts",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = formatCount(item.repostCount),
-                            style = typography.bodySmall,
+                            style = typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -320,13 +640,13 @@ fun SeeAllListItem(
                         Icon(
                             imageVector = Icons.Default.Favorite,
                             contentDescription = "Favorites",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            modifier = Modifier.size(13.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = formatCount(item.favoriteCount),
-                            style = typography.bodySmall,
+                            style = typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }

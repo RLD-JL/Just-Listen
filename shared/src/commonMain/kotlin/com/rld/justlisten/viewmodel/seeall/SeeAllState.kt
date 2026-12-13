@@ -6,6 +6,7 @@ import com.rld.justlisten.viewmodel.screens.playlist.TimeRange
 
 data class SeeAllState(
     val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
     val isHeaderLoading: Boolean = false,
     val title: String = "",
     val items: List<Item> = emptyList(),

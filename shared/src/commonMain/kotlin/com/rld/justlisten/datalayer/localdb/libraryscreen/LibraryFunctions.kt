@@ -63,6 +63,22 @@ fun LocalDb.getCustomPlaylistSongs(songsList: List<String>): List<PlayListModel>
         }).executeAsList()
 }
 
+fun LocalDb.saveTrackMetadata(tracks: List<PlayListModel>, playlistName: String) {
+    if (tracks.isEmpty()) return
+    libraryQueries.transaction {
+        tracks.forEach { track ->
+            libraryQueries.upsertLibraryMetadata(
+                id = track.id,
+                title = track.title.ifBlank { track.playlistTitle },
+                user = track.user,
+                songImgList = track.songImgList,
+                playlistName = playlistName,
+                artistId = track.user.id
+            )
+        }
+    }
+}
+
 fun LocalDb.getSongWithId(songId: String): PlayListModel? {
     return libraryQueries.getSongWithId(songId, mapper = { id, title, user, songImgList, _, _, _, _, _, _
         -> PlayListModel(id, title, title, songImgList, user)

@@ -125,6 +125,11 @@ fun PlaylistDetailScreenHost(
                     state.playlistName,
                     action.songId
                 )
+                is PlaylistDetailAction.ReorderPlaylistSongs -> viewModel.reorderSongs(
+                    state.playlistName,
+                    action.fromIndex,
+                    action.toIndex
+                )
                 is PlaylistDetailAction.EditPlaylistTitleClicked -> viewModel.editPlaylistTitle(
                     action.oldName,
                     action.newName
@@ -207,7 +212,8 @@ fun SeeAllScreenHost(
                     repository
                 )
                 SeeAllAction.BackPressed -> viewModel.popBack()
-                is SeeAllAction.LoadMore -> viewModel.fetchItems(action.offset)
+                SeeAllAction.Refresh -> viewModel.refresh()
+                is SeeAllAction.LoadMore -> viewModel.loadMore()
                 is SeeAllAction.ArtistClicked -> viewModel.onArtistClicked(
                     action.artistId,
                     action.artistName

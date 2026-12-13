@@ -35,6 +35,7 @@ class PlaylistDetailViewModel(
     val playlistDetailState: StateFlow<PlaylistDetailState> = _playlistDetailState.asStateFlow()
     private val repostOperations = mutableMapOf<String, RepostOperation>()
     private var loadJob: Job? = null
+    private var persistSongsJob: Job? = null
     private var repostRevision = 0L
 
     init {
@@ -100,11 +101,19 @@ class PlaylistDetailViewModel(
                 ) 
             }
             val playlistEnum = PlayListEnum.valueOf(args.playlistEnum)
+            val effectiveSongsList = if (playlistEnum == PlayListEnum.CREATED_BY_USER) {
+                libraryRepository.getAddPlaylist()
+                    .firstOrNull { it.playlistName == args.playlistTitle }
+                    ?.songsList
+                    ?: args.songsList
+            } else {
+                args.songsList
+            }
             val songs = playlistRepository.getPlaylist(
-                index = 0, 
-                playListEnum = playlistEnum, 
+                index = 0,
+                playListEnum = playlistEnum,
                 playlistId = args.playlistId,
-                songsList = args.songsList
+                songsList = effectiveSongsList
             )
             coroutineContext.ensureActive()
             _playlistDetailState.update {
@@ -167,10 +176,48 @@ class PlaylistDetailViewModel(
     }
 
     fun removeSongFromPlaylist(playlistName: String, songId: String) {
-        viewModelScope.launch {
+        var updatedFromState: List<String>? = null
+        _playlistDetailState.update { state ->
+            if (state.songPlaylist.any { it.id == songId }) {
+                val updatedList = state.songPlaylist.filter { it.id != songId }
+                updatedFromState = updatedList.map { it.id }
+                state.copy(songPlaylist = updatedList)
+            } else {
+                state
+            }
+        }
+        persistCustomPlaylistSongs(playlistName) { existingSongs ->
+            updatedFromState ?: existingSongs.filter { it != songId }
+        }
+    }
+
+    fun reorderSongs(playlistName: String, fromIndex: Int, toIndex: Int) {
+        if (fromIndex == toIndex) return
+        var reorderedIds: List<String>? = null
+        _playlistDetailState.update { state ->
+            val current = state.songPlaylist
+            if (fromIndex !in current.indices || toIndex !in current.indices) {
+                return@update state
+            }
+            val mutable = current.toMutableList()
+            val moved = mutable.removeAt(fromIndex)
+            mutable.add(toIndex, moved)
+            reorderedIds = mutable.map { it.id }
+            state.copy(songPlaylist = mutable)
+        }
+        val orderedIds = reorderedIds ?: return
+        persistCustomPlaylistSongs(playlistName) { orderedIds }
+    }
+
+    private fun persistCustomPlaylistSongs(
+        playlistName: String,
+        computeSongs: (List<String>) -> List<String>
+    ) {
+        persistSongsJob?.cancel()
+        persistSongsJob = viewModelScope.launch {
             val playlist = libraryRepository.getAddPlaylist().firstOrNull { it.playlistName == playlistName }
             if (playlist != null) {
-                val updatedSongs = (playlist.songsList ?: emptyList()).filter { it != songId }
+                val updatedSongs = computeSongs(playlist.songsList ?: emptyList())
                 libraryRepository.updatePlaylistSongs(
                     playlistName = playlistName,
                     playlistDescription = playlist.playlistDescription,
@@ -179,10 +226,6 @@ class PlaylistDetailViewModel(
                     isPrivate = playlist.isPrivate,
                     playlistId = playlist.playlistId
                 )
-                _playlistDetailState.update { state ->
-                    val updatedList = state.songPlaylist.filter { it.id != songId }
-                    state.copy(songPlaylist = updatedList)
-                }
             }
         }
     }

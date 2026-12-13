@@ -60,8 +60,15 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Checklist
+import com.rld.justlisten.database.addplaylistscreen.AddPlaylist
 import com.rld.justlisten.ui.utils.rememberLocalAudioImporter
 import com.rld.justlisten.ui.utils.rememberLocalAudioPermissionRequester
 import com.rld.justlisten.ui.utils.showToast
@@ -709,7 +716,7 @@ fun LibraryScreen(
                             .width(152.dp)
                             .height(116.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.12f))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
                             .drawBehind {
                                 val stroke = Stroke(
                                     width = 1.5.dp.toPx(),
@@ -832,6 +839,7 @@ fun LibraryScreen(
         if (showLocalMusicSheet) {
             LocalMusicBottomSheet(
                 localTracks = localTracks,
+                existingPlaylists = libraryState.playlistsCreated,
                 isScanning = isScanningLocal,
                 hasPermission = hasLocalPermission,
                 onDismiss = { showLocalMusicSheet = false },
@@ -855,6 +863,17 @@ fun LibraryScreen(
                 onPlayTrack = { trackId ->
                     playMusicFromId(musicPlayer, localTracks, trackId, playlistId = "local_music")
                     showLocalMusicSheet = false
+                },
+                onAddTracksToPlaylist = { playlistName, tracks, createNew ->
+                    onAction(
+                        LibraryScreenAction.AddLocalTracksToPlaylist(
+                            playlistName = playlistName,
+                            tracks = tracks,
+                            createNewPlaylist = createNew
+                        )
+                    )
+                    val label = if (tracks.size == 1) "1 track" else "${tracks.size} tracks"
+                    showToast("Added $label to \"$playlistName\"")
                 }
             )
         }
@@ -882,9 +901,9 @@ private fun SmartPlaylistCard(
 ) {
     val accentColors = remember(smartPlaylist.ruleType) {
         when (smartPlaylist.ruleType) {
-            SmartPlaylistRuleType.MOST_PLAYED -> listOf(Color(0xFF7C4DFF), Color(0xFF448AFF))
-            SmartPlaylistRuleType.FAVORITES -> listOf(Color(0xFFE91E63), Color(0xFFFF5252))
-            SmartPlaylistRuleType.RECENT -> listOf(Color(0xFF00BFA5), Color(0xFF00B0FF))
+            SmartPlaylistRuleType.MOST_PLAYED -> listOf(Color(0xFF5630D6), Color(0xFF2959C8))
+            SmartPlaylistRuleType.FAVORITES -> listOf(Color(0xFFC2185B), Color(0xFFD84315))
+            SmartPlaylistRuleType.RECENT -> listOf(Color(0xFF00796B), Color(0xFF0277BD))
         }
     }
 
@@ -901,6 +920,14 @@ private fun SmartPlaylistCard(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Brush.linearGradient(colors = accentColors))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.08f),
+                            Color.Black.copy(alpha = 0.30f),
+                        )
+                    )
+                )
                 .padding(12.dp)
         ) {
             Column(
@@ -1165,10 +1192,11 @@ private fun OfflineDownloadsBottomSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun LocalMusicBottomSheet(
     localTracks: List<PlaylistItem>,
+    existingPlaylists: List<AddPlaylist>,
     isScanning: Boolean,
     hasPermission: Boolean,
     onDismiss: () -> Unit,
@@ -1176,7 +1204,37 @@ private fun LocalMusicBottomSheet(
     onScan: () -> Unit,
     onPlayAll: () -> Unit,
     onPlayTrack: (String) -> Unit,
+    onAddTracksToPlaylist: (playlistName: String, tracks: List<PlaylistItem>, createNew: Boolean) -> Unit,
 ) {
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showAddToPlaylistDialog by remember { mutableStateOf(false) }
+
+    // Keep selectedIds pruned if localTracks changes
+    LaunchedEffect(localTracks) {
+        val validIds = localTracks.mapTo(HashSet()) { it.id }
+        selectedIds = selectedIds.filterTo(LinkedHashSet()) { it in validIds }
+        if (localTracks.isEmpty()) isSelectionMode = false
+    }
+
+    val selectedTracks = remember(localTracks, selectedIds) {
+        localTracks.filter { it.id in selectedIds }
+    }
+
+    if (showAddToPlaylistDialog && selectedTracks.isNotEmpty()) {
+        AddLocalTracksToPlaylistDialog(
+            trackCount = selectedTracks.size,
+            existingPlaylists = existingPlaylists,
+            onDismiss = { showAddToPlaylistDialog = false },
+            onSelectPlaylist = { name, createNew ->
+                onAddTracksToPlaylist(name, selectedTracks, createNew)
+                showAddToPlaylistDialog = false
+                selectedIds = emptySet()
+                isSelectionMode = false
+            }
+        )
+    }
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -1184,72 +1242,147 @@ private fun LocalMusicBottomSheet(
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(Res.string.library_local_music),
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "${localTracks.size} audio files on this device",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (onImportAudio != null) {
+            if (isSelectionMode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${selectedIds.size} selected",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Tap tracks to add to a playlist",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val allSelected = localTracks.isNotEmpty() && selectedIds.size == localTracks.size
+                        TextButton(
+                            onClick = {
+                                selectedIds = if (allSelected) {
+                                    emptySet()
+                                } else {
+                                    localTracks.mapTo(LinkedHashSet()) { it.id }
+                                }
+                            }
+                        ) {
+                            Text(if (allSelected) "Clear" else "Select All", fontSize = 13.sp)
+                        }
                         OutlinedButton(
-                            onClick = onImportAudio,
+                            onClick = {
+                                isSelectionMode = false
+                                selectedIds = emptySet()
+                            },
+                            shape = RoundedCornerShape(20.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text("Done", fontSize = 13.sp)
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(Res.string.library_local_music),
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${localTracks.size} audio files on this device",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (onImportAudio != null) {
+                            OutlinedButton(
+                                onClick = onImportAudio,
+                                enabled = !isScanning,
+                                shape = RoundedCornerShape(20.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text("Add", fontSize = 12.sp)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onScan,
                             enabled = !isScanning,
                             shape = RoundedCornerShape(20.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text("Add", fontSize = 13.sp)
+                            if (isScanning) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(3.dp))
+                            Text(stringResource(Res.string.action_scan), fontSize = 12.sp)
+                        }
+                        if (localTracks.isNotEmpty()) {
+                            Button(
+                                onClick = onPlayAll,
+                                shape = RoundedCornerShape(20.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text(stringResource(Res.string.action_play), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
-                    OutlinedButton(
-                        onClick = onScan,
-                        enabled = !isScanning,
-                        shape = RoundedCornerShape(20.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                }
+
+                if (localTracks.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (isScanning) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(Res.string.action_scan), fontSize = 13.sp)
-                    }
-                    if (localTracks.isNotEmpty()) {
-                        Button(
-                            onClick = onPlayAll,
-                            shape = RoundedCornerShape(20.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        Text(
+                            text = "Long-press or tap Select to add to playlists",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = { isSelectionMode = true },
+                            shape = RoundedCornerShape(18.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.height(32.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.PlayArrow,
+                                imageVector = Icons.Default.Checklist,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text(stringResource(Res.string.action_play), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("Select", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -1325,19 +1458,81 @@ private fun LocalMusicBottomSheet(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 420.dp),
+                            .heightIn(max = if (isSelectionMode && selectedIds.isNotEmpty()) 360.dp else 420.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(localTracks, key = { it.id }) { track ->
+                            val isSelected = track.id in selectedIds
+                            val rowBg = if (isSelectionMode && isSelected) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+                            }
+                            val rowBorder = if (isSelectionMode && isSelected) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                            } else {
+                                Color.Transparent
+                            }
+
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f))
-                                    .clickable { onPlayTrack(track.id) }
+                                    .background(rowBg)
+                                    .border(1.dp, rowBorder, RoundedCornerShape(12.dp))
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (isSelectionMode) {
+                                                selectedIds = if (isSelected) {
+                                                    selectedIds - track.id
+                                                } else {
+                                                    selectedIds + track.id
+                                                }
+                                            } else {
+                                                onPlayTrack(track.id)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            if (!isSelectionMode) {
+                                                isSelectionMode = true
+                                                selectedIds = setOf(track.id)
+                                            }
+                                        }
+                                    )
                                     .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                if (isSelectionMode) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
+                                            )
+                                            .border(
+                                                width = 1.5.dp,
+                                                color = if (isSelected) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                                },
+                                                shape = CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = "Selected",
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                }
+
                                 Box(
                                     modifier = Modifier
                                         .size(42.dp)
@@ -1370,18 +1565,170 @@ private fun LocalMusicBottomSheet(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Icon(
-                                    imageVector = Icons.Default.PlayArrow,
-                                    contentDescription = "Play ${track.title}",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
+                                if (!isSelectionMode) {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = "Play ${track.title}",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
+                        }
+                    }
+
+                    if (isSelectionMode && selectedIds.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = { showAddToPlaylistDialog = true },
+                            shape = RoundedCornerShape(24.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Add ${selectedIds.size} ${if (selectedIds.size == 1) "Track" else "Tracks"} to Playlist",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun AddLocalTracksToPlaylistDialog(
+    trackCount: Int,
+    existingPlaylists: List<AddPlaylist>,
+    onDismiss: () -> Unit,
+    onSelectPlaylist: (playlistName: String, createNew: Boolean) -> Unit
+) {
+    var newPlaylistName by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurface,
+        title = {
+            Text(
+                text = "Add $trackCount ${if (trackCount == 1) "track" else "tracks"} to playlist",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Create a new playlist",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = newPlaylistName,
+                        onValueChange = { newPlaylistName = it },
+                        placeholder = { Text("Playlist name") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            val trimmed = newPlaylistName.trim()
+                            if (trimmed.isNotBlank()) {
+                                onSelectPlaylist(trimmed, true)
+                            }
+                        },
+                        enabled = newPlaylistName.trim().isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Text("Create", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+
+                if (existingPlaylists.isNotEmpty()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text(
+                        text = "Or add to existing playlist",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(existingPlaylists, key = { it.playlistName }) { playlist ->
+                            val count = playlist.songsList?.size ?: 0
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                    .clickable { onSelectPlaylist(playlist.playlistName, false) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LibraryMusic,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = playlist.playlistName,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "$count ${if (count == 1) "track" else "tracks"}",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "Add to ${playlist.playlistName}",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(Res.string.action_cancel))
+            }
+        }
+    )
 }
 
 @Composable
@@ -1400,13 +1747,31 @@ private fun CreateSmartPlaylistDialog(
     val maxTrackOptions = listOf(15, 30, 50, 100)
     val recentDayOptions = listOf(7, 14, 30, 90)
 
+    val chipColors = FilterChipDefaults.filterChipColors(
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        labelColor = MaterialTheme.colorScheme.onSurface,
+        selectedContainerColor = MaterialTheme.colorScheme.primary,
+        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+    )
+    val chipBorder = FilterChipDefaults.filterChipBorder(
+        enabled = true,
+        selected = false,
+        borderColor = MaterialTheme.colorScheme.outline,
+        selectedBorderColor = MaterialTheme.colorScheme.primary,
+    )
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurface,
         title = {
             Text(
                 text = stringResource(Res.string.library_new_smart_playlist),
                 fontWeight = FontWeight.Bold,
-                fontSize = 18.sp
+                fontSize = 18.sp,
+                color = MaterialTheme.colorScheme.onSurface,
             )
         },
         text = {
@@ -1427,7 +1792,7 @@ private fun CreateSmartPlaylistDialog(
                     text = "Rule Type",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Row(
                     modifier = Modifier
@@ -1444,7 +1809,15 @@ private fun CreateSmartPlaylistDialog(
                                     favoritesOnly = true
                                 }
                             },
-                            label = { Text(type.label, fontSize = 12.sp) }
+                            label = {
+                                Text(
+                                    text = type.label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selectedType == type) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            },
+                            colors = chipColors,
+                            border = if (selectedType == type) null else chipBorder,
                         )
                     }
                 }
@@ -1454,7 +1827,7 @@ private fun CreateSmartPlaylistDialog(
                         text = "Time Window",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -1464,7 +1837,15 @@ private fun CreateSmartPlaylistDialog(
                             FilterChip(
                                 selected = recentDays == days,
                                 onClick = { recentDays = days },
-                                label = { Text("${days}d", fontSize = 12.sp) }
+                                label = {
+                                    Text(
+                                        text = "${days}d",
+                                        fontSize = 12.sp,
+                                        fontWeight = if (recentDays == days) FontWeight.Bold else FontWeight.Medium,
+                                    )
+                                },
+                                colors = chipColors,
+                                border = if (recentDays == days) null else chipBorder,
                             )
                         }
                     }
@@ -1474,7 +1855,7 @@ private fun CreateSmartPlaylistDialog(
                     text = "Minimum Play Count",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -1484,7 +1865,15 @@ private fun CreateSmartPlaylistDialog(
                         FilterChip(
                             selected = minPlayCount == count,
                             onClick = { minPlayCount = count },
-                            label = { Text(if (count == 0) "Any" else "$count+", fontSize = 12.sp) }
+                            label = {
+                                Text(
+                                    text = if (count == 0) "Any" else "$count+",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (minPlayCount == count) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            },
+                            colors = chipColors,
+                            border = if (minPlayCount == count) null else chipBorder,
                         )
                     }
                 }
@@ -1493,7 +1882,7 @@ private fun CreateSmartPlaylistDialog(
                     text = "Max Tracks",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -1503,7 +1892,15 @@ private fun CreateSmartPlaylistDialog(
                         FilterChip(
                             selected = maxTracks == limit,
                             onClick = { maxTracks = limit },
-                            label = { Text("$limit", fontSize = 12.sp) }
+                            label = {
+                                Text(
+                                    text = "$limit",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (maxTracks == limit) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            },
+                            colors = chipColors,
+                            border = if (maxTracks == limit) null else chipBorder,
                         )
                     }
                 }

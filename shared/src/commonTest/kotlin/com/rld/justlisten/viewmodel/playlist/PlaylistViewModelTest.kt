@@ -119,7 +119,7 @@ class PlaylistViewModelTest {
         assertEquals(TracksCategory.RAP, state.selectedCategory)
         assertEquals(TimeRange.ALLTIME, state.selectedTimeRange)
         assertEquals(listOf("fresh-Hip-Hop/Rap-allTime"), state.tracksList.map { it.id })
-        assertEquals(Triple(16, "Hip-Hop/Rap", "allTime"), playlistRepo.trackRequests.last())
+        assertEquals(Triple(18, "Hip-Hop/Rap", "allTime"), playlistRepo.trackRequests.last())
     }
 
     @Test
@@ -232,12 +232,13 @@ private class FakeDiscoverPlaylistRepo : PlaylistRepository {
         playlistId: String,
         songsList: List<String>,
         queryPlaylist: String,
+        offset: Int,
     ): List<PlaylistItem> {
         if (throwOnPlaylist) throw RuntimeException("playlist error")
         return playlistsByEnum[playListEnum].orEmpty()
     }
 
-    override suspend fun getTracks(limit: Int, category: String, timeRange: String): List<TrackItem> {
+    override suspend fun getTracks(limit: Int, category: String, timeRange: String, offset: Int): List<TrackItem> {
         trackRequests += Triple(limit, category, timeRange)
         try {
             return tracksHandler(limit, category, timeRange)

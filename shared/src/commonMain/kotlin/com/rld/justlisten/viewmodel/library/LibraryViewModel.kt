@@ -314,6 +314,46 @@ class LibraryViewModel(
             navigate(Route.ArtistProfile(artistId, artistName))
         }
     }
+
+    fun addTracksToPlaylist(
+        playlistName: String,
+        tracks: List<PlaylistItem>,
+        createNewPlaylist: Boolean = false
+    ) {
+        val trimmedName = playlistName.trim()
+        if (trimmedName.isBlank() || tracks.isEmpty()) return
+        viewModelScope.launch {
+            libraryRepository.saveTrackMetadata(tracks.map { it._data }, trimmedName)
+            val existing = libraryRepository.getAddPlaylist()
+                .firstOrNull { it.playlistName == trimmedName }
+            val incomingIds = tracks.map { it.id }.distinct()
+            if (existing != null && !createNewPlaylist) {
+                val mergedSongs = (existing.songsList.orEmpty() + incomingIds).distinct()
+                libraryRepository.updatePlaylistSongs(
+                    playlistName = existing.playlistName,
+                    playlistDescription = existing.playlistDescription,
+                    songList = mergedSongs,
+                    isRemote = existing.isRemote,
+                    isPrivate = existing.isPrivate,
+                    playlistId = existing.playlistId
+                )
+            } else {
+                val mergedSongs = if (existing != null) {
+                    (existing.songsList.orEmpty() + incomingIds).distinct()
+                } else {
+                    incomingIds
+                }
+                libraryRepository.updatePlaylistSongs(
+                    playlistName = trimmedName,
+                    playlistDescription = existing?.playlistDescription ?: "Local music playlist",
+                    songList = mergedSongs,
+                    isRemote = existing?.isRemote ?: false,
+                    isPrivate = existing?.isPrivate ?: true,
+                    playlistId = existing?.playlistId
+                )
+            }
+        }
+    }
 }
 
 private data class LibraryData(

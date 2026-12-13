@@ -34,10 +34,11 @@ interface PlaylistRepository {
         playListEnum: PlayListEnum,
         playlistId: String = "DOPRl",
         songsList: List<String> = emptyList(),
-        queryPlaylist: String = "Rock"
+        queryPlaylist: String = "Rock",
+        offset: Int = 0
     ): List<PlaylistItem>
 
-    suspend fun getTracks(limit: Int, category: String, timeRange: String): List<TrackItem>
+    suspend fun getTracks(limit: Int, category: String, timeRange: String, offset: Int = 0): List<TrackItem>
     
     fun getSongWithId(songId: String): PlayListModel?
     suspend fun fetchTrackDetails(trackId: String): PlayListModel?
@@ -140,12 +141,17 @@ class PlaylistRepositoryImpl(
         playListEnum: PlayListEnum,
         playlistId: String,
         songsList: List<String>,
-        queryPlaylist: String
+        queryPlaylist: String,
+        offset: Int
     ): List<PlaylistItem> {
         val favoriteIds = withContext(Dispatchers.IO) { localDb.libraryQueries.getFavoriteIds().executeAsList().toSet() }
         return runCatching {
             when (playListEnum) {
-                PlayListEnum.TOP_PLAYLIST -> webservices.fetchPlaylist(index, PlayListEnum.TOP_PLAYLIST)?.data?.map { playlistModel ->
+                PlayListEnum.TOP_PLAYLIST -> webservices.fetchPlaylist(
+                    index,
+                    PlayListEnum.TOP_PLAYLIST,
+                    offset = offset
+                )?.data?.map { playlistModel ->
                     if (playlistModel.hasCurrentUserReposted) {
                         setTrackReposted(playlistModel.id, true)
                     }
@@ -157,7 +163,8 @@ class PlaylistRepositoryImpl(
                 PlayListEnum.REMIX -> webservices.fetchPlaylist(
                     index,
                     PlayListEnum.REMIX,
-                    queryPlaylist = queryPlaylist
+                    queryPlaylist = queryPlaylist,
+                    offset = offset
                 )?.data?.map { playlistModel ->
                     if (playlistModel.hasCurrentUserReposted) {
                         setTrackReposted(playlistModel.id, true)
@@ -185,7 +192,8 @@ class PlaylistRepositoryImpl(
                 PlayListEnum.HOT -> webservices.fetchPlaylist(
                     index,
                     PlayListEnum.HOT,
-                    queryPlaylist = queryPlaylist
+                    queryPlaylist = queryPlaylist,
+                    offset = offset
                 )?.data?.map { playlistModel ->
                     if (playlistModel.hasCurrentUserReposted) {
                         setTrackReposted(playlistModel.id, true)
@@ -212,9 +220,11 @@ class PlaylistRepositoryImpl(
                         if (songsList.isEmpty()) {
                             emptyList()
                         } else {
-                            songsList.chunked(SQLITE_BIND_CHUNK_SIZE).flatMap { chunk ->
-                                localDb.getCustomPlaylistSongs(chunk)
-                            }
+                            val tracksById = songsList.distinct()
+                                .chunked(SQLITE_BIND_CHUNK_SIZE)
+                                .flatMap { chunk -> localDb.getCustomPlaylistSongs(chunk) }
+                                .associateBy { it.id }
+                            songsList.mapNotNull { id -> tracksById[id] }
                         }
                     }
                     tracks.map { playlistModel ->
@@ -238,11 +248,12 @@ class PlaylistRepositoryImpl(
     override suspend fun getTracks(
         limit: Int,
         category: String,
-        timeRange: String
+        timeRange: String,
+        offset: Int
     ): List<TrackItem> {
         val favoriteIds = withContext(Dispatchers.IO) { localDb.libraryQueries.getFavoriteIds().executeAsList().toSet() }
         return runCatching {
-            webservices.getTracks(limit, category, timeRange)?.data?.map { playlistModel ->
+            webservices.getTracks(limit, category, timeRange, offset)?.data?.map { playlistModel ->
                 if (playlistModel.hasCurrentUserReposted) {
                     setTrackReposted(playlistModel.id, true)
                 }
